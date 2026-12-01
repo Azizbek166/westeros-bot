@@ -20,10 +20,24 @@ INTERACTIVE_KEYS = [
     "awaiting_bank_dep_input",
     "awaiting_bank_with_input",
     "awaiting_donate_receipt",
+    "awaiting_donate_troop_custom",
     "awaiting_vip_photo",
+    "awaiting_vip_video",
     "awaiting_vip_status",
     "awaiting_vip_audio",
     "awaiting_vip_decree",
+    "awaiting_char_name_change",
+    "awaiting_dragon_duel_target",
+    "camp_awaiting_riddle",
+    "pfx_awaiting",
+    "pfx_awaiting_sec_media",
+    "admin_camp_wizard",
+    "admin_camp_edit",
+    "admin_camp_add_mission",
+    "admin_m_edit",
+    "admin_camp_cal_input",
+    "admin_title_wizard",
+    "awaiting_promo_code",
 ]
 
 BOTTOM_MENU_TEXTS = {
@@ -80,9 +94,13 @@ async def player_text_message_handler(update: Update, context: ContextTypes.DEFA
     if text in BOTTOM_MENU_TEXTS:
         return
 
+    # Agar oldingi guruhdagi interaktiv handler ushbu xabarni allaqachon qayta ishlagan bo'lsa, o'tkazib yuboramiz
+    if context.user_data.get("_handled_update_id") == update.update_id:
+        return
+
     # Agar boshqa modulda biror narsa kiritish kutilyotgan bo'lsa, unga xalaqit bermaymiz
     for k in INTERACTIVE_KEYS:
-        if k in context.user_data:
+        if context.user_data.get(k):
             return
 
     user = update.effective_user
@@ -150,4 +168,4 @@ async def player_text_message_handler(update: Update, context: ContextTypes.DEFA
 def register_support_handlers(app):
     app.add_handler(CommandHandler(["murojaat", "support", "yordam", "help", "sorov"], support_command))
     app.add_handler(CallbackQueryHandler(support_callback, pattern="^menu_support$"))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, player_text_message_handler), group=5)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, player_text_message_handler), group=10)

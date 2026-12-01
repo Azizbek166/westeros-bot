@@ -1139,6 +1139,7 @@ async def campaign_text_input_handler(update: Update, context: ContextTypes.DEFA
     # 1. O'yinchi jumboq javobi
     riddle_ctx = u_data.get("camp_awaiting_riddle")
     if riddle_ctx:
+        u_data["_handled_update_id"] = update.update_id
         if text.lower() in ("/cancel", "bekor"):
             u_data.pop("camp_awaiting_riddle", None)
             await update.message.reply_text("❌ Javob yuborish bekor qilindi.")
@@ -1529,8 +1530,11 @@ def register_campaign_handlers(app: Application):
     app.add_handler(CallbackQueryHandler(admin_camp_new_callback, pattern="^admin_camp_new$"))
     app.add_handler(CallbackQueryHandler(admin_camp_wiz_choice_callback, pattern="^admin_cwiz:[a-z]+:.+$"))
 
-    # Matnli kirishlar (group=4 — boshqa handlerlarga xalaqit bermaydi)
+    # Matnli kirishlar (alohida group=6 — profile_extras_handler group=4 bilan to'qnashmaydi!)
     app.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, campaign_text_input_handler),
-        group=4,
+        MessageHandler(
+            ((filters.TEXT & ~filters.COMMAND) | filters.Regex(r"^/cancel(@\w+)?$")) & filters.ChatType.PRIVATE,
+            campaign_text_input_handler,
+        ),
+        group=6,
     )

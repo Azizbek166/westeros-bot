@@ -390,5 +390,5 @@ def register_title_handlers(app: Application):
     app.add_handler(CallbackQueryHandler(admin_title_grant_callback, pattern="^admin_title_grant:[0-9]+$"))
     app.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, admin_title_text_handler),
-        group=5,
+        group=8,
     )

@@ -19,11 +19,46 @@ from keyboards.menus import back_to_main_keyboard
 from config import escape_md
 
 
+async def _safe_answer(query, text: Optional[str] = None, show_alert: bool = False):
+    """CallbackQuery.answer ni xavfsiz chaqirish (takroriy chaqiruvda xato bermaydi)."""
+    if not query:
+        return
+    try:
+        if text is not None:
+            await query.answer(text, show_alert=show_alert)
+        else:
+            await query.answer()
+    except Exception:
+        pass
+
+
+async def _safe_edit_or_reply(query, text: str, reply_markup=None):
+    """Markdown xatosi yoki 'Message is not modified' xatosida xavfsiz tahrirlash/yuborish."""
+    if query and query.message:
+        try:
+            await query.edit_message_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            return
+        except Exception as e:
+            if "message is not modified" in str(e).lower():
+                return
+        clean_text = text.replace("**", "").replace("*", "").replace("`", "").replace("_", "")
+        try:
+            await query.edit_message_text(clean_text, reply_markup=reply_markup)
+            return
+        except Exception as e:
+            if "message is not modified" in str(e).lower():
+                return
+        try:
+            await query.message.reply_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+        except Exception:
+            await query.message.reply_text(clean_text, reply_markup=reply_markup)
+
+
 async def dragon_duel_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Ajdarlar dueli va turnirlari asosiy menyusi"""
     query = update.callback_query
-    if query:
-        await query.answer()
+    context.user_data.pop("awaiting_dragon_duel_target", None)
+    await _safe_answer(query)
 
     text = (
         "🐉 **WESTEROS AFSONAVIY AJDARLAR DUELI VA TURNIRLARI**\n\n"
@@ -46,17 +81,14 @@ async def dragon_duel_menu_callback(update: Update, context: ContextTypes.DEFAUL
             InlineKeyboardButton("🏆 Duelchilar Reytingi", callback_data="rank_cat:dragon_duels:all"),
         ],
         [
-            InlineKeyboardButton("🔙 Ajdarlar Markazi", callback_data="menu_dragon"),
+            InlineKeyboardButton("🔙 Ajdarlar Markazi", callback_data="menu_dragons"),
             InlineKeyboardButton("🏠 Asosiy Menyu", callback_data="menu_main"),
         ]
     ]
 
     kb = InlineKeyboardMarkup(buttons)
     if query and query.message:
-        try:
-            await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
-        except Exception:
-            await query.message.reply_text(text, parse_mode="Markdown", reply_markup=kb)
+        await _safe_edit_or_reply(query, text, reply_markup=kb)
     elif update.message:
         await update.message.reply_text(text, parse_mode="Markdown", reply_markup=kb)
 
@@ -64,7 +96,7 @@ async def dragon_duel_menu_callback(update: Update, context: ContextTypes.DEFAUL
 async def dragon_duel_lobby_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Ochiq duel zali — faol chaqiruvlar ro'yxati"""
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
@@ -105,29 +137,27 @@ async def dragon_duel_lobby_callback(update: Update, context: ContextTypes.DEFAU
 
     buttons.append([InlineKeyboardButton("🔙 Ajdarlar Dueli Menyusi", callback_data="dragon_duel_menu")])
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, text, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def dragon_duel_create_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Ochiq duel zaliga qo'yish uchun ajdarni tanlash"""
     query = update.callback_query
-    await query.answer()
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
         dragons = await crud.get_user_dragons(session, user_db.id)
 
     usable_dragons = [d for d in dragons if d.stage != "egg"]
     if not usable_dragons:
-        await query.answer("Jangga qo'yish uchun balog'atga yetgan ajdaringiz yo'q! (Tuxumlar jang qila olmaydi)", show_alert=True)
+        await _safe_answer(query, "Jangga qo'yish uchun balog'atga yetgan ajdaringiz yo'q! (Tuxumlar jang qila olmaydi)", show_alert=True)
         return
 
+    await _safe_answer(query)
     text = (
         "🐉 **OCHIQ CHAQIRUV UCHUN AJDARNI TANLANG**\n\n"
         "Qaysi ajdaringizni Vesteros ochiq duel zaliga chiqarasiz?"
@@ -143,40 +173,39 @@ async def dragon_duel_create_pick_callback(update: Update, context: ContextTypes
         ])
     buttons.append([InlineKeyboardButton("🔙 Orqaga", callback_data="dragon_duel_lobby")])
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, text, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def dragon_duel_create_do_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Ajdarni ochiq duel zaliga joylashtirish"""
     query = update.callback_query
-    await query.answer()
 
     data = query.data or ""
     parts = data.split(":")
     if len(parts) < 2:
+        await _safe_answer(query)
         return
 
     try:
         dragon_id = int(parts[1])
     except ValueError:
+        await _safe_answer(query)
         return
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
 
         dragon = await session.get(models.Dragon, dragon_id)
         if not dragon or dragon.user_id != user_db.id:
-            await query.answer("Ajdar topilmadi!", show_alert=True)
+            await _safe_answer(query, "Ajdar topilmadi!", show_alert=True)
             return
 
         if dragon.stage == "egg":
-            await query.answer("Tuxum jangga qatnasha olmaydi!", show_alert=True)
+            await _safe_answer(query, "Tuxum jangga qatnasha olmaydi!", show_alert=True)
             return
 
         duel = await crud.create_dragon_duel_entry(
@@ -186,51 +215,54 @@ async def dragon_duel_create_do_callback(update: Update, context: ContextTypes.D
             is_open_lobby=True
         )
 
-    await query.answer("✅ Ajdaringiz ochiq duel zaliga muvaffaqiyatli qo'yildi!", show_alert=True)
+    await _safe_answer(query, "✅ Ajdaringiz ochiq duel zaliga muvaffaqiyatli qo'yildi!", show_alert=True)
     await dragon_duel_lobby_callback(update, context)
 
 
 async def dragon_duel_accept_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Raqib ajdarga qarshi o'z ajdaringizni tanlash ekrani"""
     query = update.callback_query
-    await query.answer()
 
     data = query.data or ""
     parts = data.split(":")
     if len(parts) < 2:
+        await _safe_answer(query)
         return
 
     try:
         duel_id = int(parts[1])
     except ValueError:
+        await _safe_answer(query)
         return
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
 
         duel = await crud.get_dragon_duel_by_id(session, duel_id)
         if not duel or duel.status not in ["pending", "open_lobby"]:
-            await query.answer("Ushbu duel allaqachon yakunlangan yoki bekor qilingan!", show_alert=True)
+            await _safe_answer(query, "Ushbu duel allaqachon yakunlangan yoki bekor qilingan!", show_alert=True)
             return
 
         dragons = await crud.get_user_dragons(session, user_db.id)
 
     usable_dragons = [d for d in dragons if d.stage != "egg"]
     if not usable_dragons:
-        await query.answer("Jang qilish uchun balog'atga yetgan ajdaringiz yo'q!", show_alert=True)
+        await _safe_answer(query, "Jang qilish uchun balog'atga yetgan ajdaringiz yo'q!", show_alert=True)
         return
 
+    await _safe_answer(query)
     c_name = duel.challenger.username or duel.challenger.full_name if duel.challenger else "Lord"
     d_name = duel.challenger_dragon.name if duel.challenger_dragon else "Ajdar"
     d_power = duel.challenger_dragon.power if duel.challenger_dragon else 100
 
     text = (
         f"⚔️ **DUELNI QABUL QILISH**\n\n"
-        f"Raqib: **{c_name}**\n"
-        f"Raqib ajdari: **{d_name}** (⚡Quvvat: **{d_power:,}**)\n\n"
+        f"Raqib: **{escape_md(c_name)}**\n"
+        f"Raqib ajdari: **{escape_md(d_name)}** (⚡Quvvat: **{d_power:,}**)\n\n"
         f"Ushbu ajdarga qarshi o'z ajdaringizni tanlang:"
     )
 
@@ -244,10 +276,7 @@ async def dragon_duel_accept_pick_callback(update: Update, context: ContextTypes
         ])
     buttons.append([InlineKeyboardButton("🔙 Bekor qilish", callback_data="dragon_duel_lobby")])
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, text, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def dragon_duel_fight_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -392,47 +421,51 @@ async def dragon_duel_fight_callback(update: Update, context: ContextTypes.DEFAU
 async def dragon_duel_cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """O'z duel chaqiruvini bekor qilish"""
     query = update.callback_query
-    await query.answer()
 
     data = query.data or ""
     parts = data.split(":")
     if len(parts) < 2:
+        await _safe_answer(query)
         return
 
     try:
         duel_id = int(parts[1])
     except ValueError:
+        await _safe_answer(query)
         return
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
 
         ok, msg = await crud.cancel_or_reject_dragon_duel(session, duel_id, user_db.id)
 
-    await query.answer(msg, show_alert=True)
+    await _safe_answer(query, msg, show_alert=True)
     await dragon_duel_lobby_callback(update, context)
 
 
 async def dragon_duel_direct_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """To'g'ridan-to'g'ri biror lordni duelga chaqirish menyusi"""
     query = update.callback_query
-    await query.answer()
+    context.user_data.pop("awaiting_dragon_duel_target", None)
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
         dragons = await crud.get_user_dragons(session, user_db.id)
 
     usable = [d for d in dragons if d.stage != "egg"]
     if not usable:
-        await query.answer("Duelga kirish uchun balog'atga yetgan ajdaringiz yo'q!", show_alert=True)
+        await _safe_answer(query, "Duelga kirish uchun balog'atga yetgan ajdaringiz yo'q!", show_alert=True)
         return
 
+    await _safe_answer(query)
     text = (
         "⚔️ **LORDNI TO'G'RIDAN-TO'G'RI DUELGA CHAQIRISH**\n\n"
         "1. Jang qilmoqchi bo'lgan o'z ajdaringizni tanlang.\n"
@@ -446,16 +479,13 @@ async def dragon_duel_direct_menu_callback(update: Update, context: ContextTypes
         ])
     buttons.append([InlineKeyboardButton("🔙 Ajdarlar Dueli Menyusi", callback_data="dragon_duel_menu")])
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, text, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def dragon_duel_direct_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Ajdar tanlangach, raqib ID yoki username kiritishni so'rash"""
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
 
     data = query.data or ""
     parts = data.split(":")
@@ -479,10 +509,7 @@ async def dragon_duel_direct_pick_callback(update: Update, context: ContextTypes
         "(Masalan: `123456789` yoki `@lord_stark`)"
     )
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=cancel_kb)
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=cancel_kb)
+    await _safe_edit_or_reply(query, text, reply_markup=cancel_kb)
 
 
 async def handle_dragon_duel_target_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -491,7 +518,15 @@ async def handle_dragon_duel_target_input(update: Update, context: ContextTypes.
     if not dragon_id or not update.message or not update.message.text:
         return
 
-    target_raw = update.message.text.strip().lstrip("@")
+    # Support handler (group=10) ushbu xabarni murojaat sifatida ushlab olmasligi uchun belgilaymiz
+    context.user_data["_handled_update_id"] = update.update_id
+
+    raw_text = update.message.text.strip()
+    if raw_text.lower() in ("/cancel", "bekor"):
+        await update.message.reply_text("❌ Ajdarlar dueli chaqiruvi bekor qilindi.", reply_markup=back_to_main_keyboard())
+        return
+
+    target_raw = raw_text.lstrip("@")
     user = update.effective_user
 
     async with AsyncSessionLocal() as session:
@@ -522,7 +557,7 @@ async def handle_dragon_duel_target_input(update: Update, context: ContextTypes.
 
         if not target_user:
             await update.message.reply_text(
-                "❌ Bunday foydalanuvchi topilmadi! Iltimos, Telegram ID yoki to'g'ri username kiriting."
+                "❌ Bunday foydalanuvchi topilmadi! Iltimos, Telegram ID yoki to'g'ri username kiriting (yoki `bekor` deb yozing)."
             )
             context.user_data["awaiting_dragon_duel_target"] = dragon_id
             return
@@ -542,21 +577,25 @@ async def handle_dragon_duel_target_input(update: Update, context: ContextTypes.
         )
 
     # Challengerga xabar
-    await update.message.reply_text(
+    target_uname_str = f"@{escape_md(target_user.username)}" if target_user.username else "yo'q"
+    confirm_text = (
         f"✅ **Ajdarlar dueli chaqiruvi yuborildi!**\n\n"
-        f"👤 Raqib: **{escape_md(target_user.full_name)}** (@{target_user.username or 'yo\'q'})\n"
-        f"🐉 Sizning ajdaringiz: **{dragon.name}**\n\n"
-        f"Raqib chaqiruvni qabul qilgach, jang avtomatik o'tkaziladi va natijasi sizga yuboriladi! ⚔️",
-        parse_mode="Markdown",
-        reply_markup=back_to_main_keyboard()
+        f"👤 Raqib: **{escape_md(target_user.full_name)}** ({target_uname_str})\n"
+        f"🐉 Sizning ajdaringiz: **{escape_md(dragon.name)}**\n\n"
+        f"Raqib chaqiruvni qabul qilgach, jang avtomatik o'tkaziladi va natijasi sizga yuboriladi! ⚔️"
     )
+    try:
+        await update.message.reply_text(confirm_text, parse_mode="Markdown", reply_markup=back_to_main_keyboard())
+    except Exception:
+        await update.message.reply_text(confirm_text.replace("**", ""), reply_markup=back_to_main_keyboard())
 
     # Raqibga bildirishnoma yuborish
     if target_user.telegram_id:
+        caller_uname_str = f"@{escape_md(user.username)}" if user.username else "yo'q"
         invite_text = (
             f"🔥 **SIZGA AJDARLAR DUELI CHAQIRUVI KELDI!**\n\n"
-            f"👑 Chaqiruvchi: **{escape_md(user.full_name)}** (@{user.username or 'yo\'q'})\n"
-            f"🐉 Raqib ajdari: **{dragon.name}** (⚡Quvvat: **{dragon.power:,}**)\n\n"
+            f"👑 Chaqiruvchi: **{escape_md(user.full_name)}** ({caller_uname_str})\n"
+            f"🐉 Raqib ajdari: **{escape_md(dragon.name)}** (⚡Quvvat: **{dragon.power:,}**)\n\n"
             f"Jangni qabul qilasizmi?"
         )
         invite_kb = InlineKeyboardMarkup([
@@ -572,14 +611,21 @@ async def handle_dragon_duel_target_input(update: Update, context: ContextTypes.
                 parse_mode="Markdown",
                 reply_markup=invite_kb
             )
-        except Exception as e:
-            print(f"Raqib {target_user.telegram_id} ga duel taklifini yuborishda xatolik: {e}")
+        except Exception:
+            try:
+                await context.bot.send_message(
+                    chat_id=target_user.telegram_id,
+                    text=invite_text.replace("**", ""),
+                    reply_markup=invite_kb
+                )
+            except Exception as e:
+                logger.warning(f"Raqib {target_user.telegram_id} ga duel taklifini yuborishda xatolik: {e}")
 
 
 async def dragon_duel_inbox_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Kelgan to'g'ridan-to'g'ri duel chaqiruvlari ro'yxati"""
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
@@ -605,10 +651,7 @@ async def dragon_duel_inbox_callback(update: Update, context: ContextTypes.DEFAU
 
     buttons.append([InlineKeyboardButton("🔙 Ajdarlar Dueli Menyusi", callback_data="dragon_duel_menu")])
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, text, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 # ============================================================
@@ -618,8 +661,7 @@ async def dragon_duel_inbox_callback(update: Update, context: ContextTypes.DEFAU
 async def dragon_tourney_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Kunlik avtomatik ajdarlar turniri asosiy menyusi"""
     query = update.callback_query
-    if query:
-        await query.answer()
+    await _safe_answer(query)
 
     user = update.effective_user
     now_uzb = datetime.utcnow() + timedelta(hours=5)
@@ -683,20 +725,21 @@ async def dragon_tourney_menu_callback(update: Update, context: ContextTypes.DEF
 async def dragon_tourney_join_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Turnirda qatnashish uchun ajdar tanlash"""
     query = update.callback_query
-    await query.answer()
 
     user = update.effective_user
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
         dragons = await crud.get_user_dragons(session, user_db.id)
 
     usable = [d for d in dragons if d.stage != "egg"]
     if not usable:
-        await query.answer("Turnirda qatnashish uchun balog'atga yetgan ajdaringiz yo'q!", show_alert=True)
+        await _safe_answer(query, "Turnirda qatnashish uchun balog'atga yetgan ajdaringiz yo'q!", show_alert=True)
         return
 
+    await _safe_answer(query)
     text = (
         "🐉 **KUNLIK TURNIRDA QATNASHISH**\n\n"
         "Bugungi chempionatda qatnashishi uchun ajdaringizni tanlang:\n"
@@ -710,25 +753,23 @@ async def dragon_tourney_join_pick_callback(update: Update, context: ContextType
         ])
     buttons.append([InlineKeyboardButton("🔙 Orqaga", callback_data="dragon_tourney_menu")])
 
-    try:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, text, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def dragon_tourney_do_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Ajdarni turnirga ro'yxatdan o'tkazishni yakunlash"""
     query = update.callback_query
-    await query.answer()
 
     data = query.data or ""
     parts = data.split(":")
     if len(parts) < 2:
+        await _safe_answer(query)
         return
 
     try:
         dragon_id = int(parts[1])
     except ValueError:
+        await _safe_answer(query)
         return
 
     user = update.effective_user
@@ -738,19 +779,20 @@ async def dragon_tourney_do_join_callback(update: Update, context: ContextTypes.
     async with AsyncSessionLocal() as session:
         user_db = await crud.get_user_with_relations(session, user.id)
         if not user_db:
+            await _safe_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
 
         tourney = await crud.get_or_create_daily_dragon_tourney(session, today_str)
         ok, msg = await crud.register_dragon_for_daily_tourney(session, tourney.id, user_db.id, dragon_id)
 
-    await query.answer(msg, show_alert=True)
+    await _safe_answer(query, msg, show_alert=True)
     await dragon_tourney_menu_callback(update, context)
 
 
 async def dragon_tourney_bracket_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Bugungi turnir setkasi va tafsilotlarini ko'rsatish"""
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
 
     now_uzb = datetime.utcnow() + timedelta(hours=5)
     today_str = now_uzb.strftime("%Y-%m-%d")
@@ -763,15 +805,12 @@ async def dragon_tourney_bracket_callback(update: Update, context: ContextTypes.
         [InlineKeyboardButton("🔙 Turnir Menyusiga Qaytish", callback_data="dragon_tourney_menu")]
     ]
 
-    try:
-        await query.edit_message_text(details, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-    except Exception:
-        await query.message.reply_text(details, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    await _safe_edit_or_reply(query, details, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 def register_dragon_duel_handlers(app: Application):
     """Ajdarlar dueli va turniri handlerlarini ro'yxatdan o'tkazish"""
-    app.add_handler(CommandHandler(["dragon_duel", "duel_dragon", "ajdar_duel"], dragon_duel_menu_callback))
+    app.add_handler(CommandHandler(["dragon_duel", "dragon_duels", "duel_dragon", "ajdar_duel"], dragon_duel_menu_callback))
     app.add_handler(CallbackQueryHandler(dragon_duel_menu_callback, pattern="^dragon_duel_menu$"))
     app.add_handler(CallbackQueryHandler(dragon_duel_lobby_callback, pattern="^dragon_duel_lobby$"))
     app.add_handler(CallbackQueryHandler(dragon_duel_create_pick_callback, pattern="^dragon_duel_create_pick$"))

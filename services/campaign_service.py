@@ -673,11 +673,17 @@ async def submit_campaign_mission_action(
                     }
                 outcome_text = chosen.get("outcome") or mission.success_text or "✅ Jumboq to'g'ri topildi!"
             else:
-                ans_raw = (action_value or "").strip().lower()
+                def _norm_riddle_ans(s: str) -> str:
+                    t = (s or "").strip().lower()
+                    for ch in ("‘", "’", "ʻ", "ʼ", "`", "´", "′"):
+                        t = t.replace(ch, "'")
+                    return " ".join(t.split())
+
+                ans_raw = _norm_riddle_ans(action_value or "")
                 if not ans_raw:
                     return {"ok": False, "code": "empty_answer", "message": "⚠️ Iltimos, javob matnini yuboring."}
                 valid_answers = [
-                    a.strip().lower()
+                    _norm_riddle_ans(a)
                     for a in (mission.correct_answer or "").split("|")
                     if a.strip()
                 ]

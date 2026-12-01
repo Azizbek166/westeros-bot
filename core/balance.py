@@ -180,7 +180,10 @@ class BattleBalance:
 class DragonBalance:
     # Grade ko'paytuvchilari
     grade_multipliers: Dict[str, float] = field(default_factory=lambda: {
+        "S": 1.35,
+        "A+": 1.28,
         "A": 1.20,
+        "B+": 1.15,
         "B": 1.10,
         "C": 1.00,
     })
