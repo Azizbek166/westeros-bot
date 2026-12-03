@@ -3,6 +3,7 @@ import json
 import html
 import logging
 from datetime import datetime, timedelta
+from typing import Optional
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CommandHandler, CallbackQueryHandler, ContextTypes
 from database import AsyncSessionLocal, crud, models
@@ -195,14 +196,17 @@ async def admin_users_list_callback(update: Update, context: ContextTypes.DEFAUL
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
 
 
-async def admin_user_detail_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def admin_user_detail_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, user_id_override: Optional[int] = None):
     """O'yinchining to'liq ma'lumotlari va boshqaruv amallari"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
     if not is_admin(query.from_user.id):
         return
 
-    user_id = int(query.data.split(":")[1])
+    user_id = user_id_override if user_id_override is not None else int(query.data.split(":")[1])
 
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_any(session, user_id)
@@ -469,8 +473,7 @@ async def admin_user_house_do_callback(update: Update, context: ContextTypes.DEF
     except Exception:
         pass
 
-    query.data = f"admin_u_detail:{user_id}"
-    await admin_user_detail_callback(update, context)
+    await admin_user_detail_callback(update, context, user_id_override=user_id)
 
 
 async def admin_user_remhouse_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -488,18 +491,20 @@ async def admin_user_remhouse_callback(update: Update, context: ContextTypes.DEF
     except Exception:
         pass
 
-    query.data = f"admin_u_detail:{user_id}"
-    await admin_user_detail_callback(update, context)
+    await admin_user_detail_callback(update, context, user_id_override=user_id)
 
 
-async def admin_user_army_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def admin_user_army_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, user_id_override: Optional[int] = None):
     """O'yinchi armiyasini tahrirlash menyusi"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
     if not is_admin(query.from_user.id):
         return
 
-    user_id = int(query.data.split(":")[1])
+    user_id = user_id_override if user_id_override is not None else int(query.data.split(":")[1])
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_any(session, user_id)
         if not user:
@@ -588,8 +593,7 @@ async def admin_user_army_act_callback(update: Update, context: ContextTypes.DEF
     except Exception:
         pass
 
-    query.data = f"adm_u_army_menu:{user_id}"
-    await admin_user_army_menu_callback(update, context)
+    await admin_user_army_menu_callback(update, context, user_id_override=user_id)
 
 
 # ============================================================
@@ -2244,8 +2248,7 @@ async def admin_set_title_do_callback(update: Update, context: ContextTypes.DEFA
     except Exception:
         pass
 
-    query.data = f"adm_u_detail:{user_id}"
-    await admin_user_detail_callback(update, context)
+    await admin_user_detail_callback(update, context, user_id_override=user_id)
 
 
 async def set_title_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4285,19 +4288,26 @@ async def admin_error_logs_callback(update: Update, context: ContextTypes.DEFAUL
             await query.edit_message_text(text, parse_mode=None, reply_markup=InlineKeyboardMarkup(buttons))
 
 
-async def admin_error_detail_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def admin_error_detail_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, err_id_override: Optional[int] = None, page_override: Optional[int] = None):
     """Tanlangan xatolikning to'liq tafsiloti va hal qilish tugmasi"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
     user_id = query.from_user.id
     if not is_admin(user_id):
         await query.answer("❌ Administrator huquqi talab etiladi!", show_alert=True)
         return
 
-    data = query.data or "adm_err_view:0:0"
-    parts = data.split(":")
-    err_id = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-    page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+    if err_id_override is not None:
+        err_id = err_id_override
+        page = page_override if page_override is not None else 0
+    else:
+        data = query.data or "adm_err_view:0:0"
+        parts = data.split(":")
+        err_id = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
 
     async with AsyncSessionLocal() as session:
         res = await session.execute(
@@ -4366,8 +4376,7 @@ async def admin_resolve_error_callback(update: Update, context: ContextTypes.DEF
         await query.answer(f"❌ {msg}", show_alert=True)
 
     # Re-display detail
-    query.data = f"adm_err_view:{err_id}:{page}"
-    await admin_error_detail_callback(update, context)
+    await admin_error_detail_callback(update, context, err_id_override=err_id, page_override=page)
 
 
 async def admin_fix_castles_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):

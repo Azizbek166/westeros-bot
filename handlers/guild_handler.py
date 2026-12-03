@@ -462,14 +462,18 @@ async def guild_list_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     await query.edit_message_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(buttons))
 
 
-async def guild_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def guild_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, guild_id_override: Optional[int] = None, page_override: Optional[int] = None):
     """Gildiya tafsilotlarini ko'rish va a'zo bo'lish/ariza yuborish"""
     query = update.callback_query
     user_id = query.from_user.id
 
-    parts = query.data.split(":")
-    guild_id = int(parts[1])
-    page = int(parts[2]) if len(parts) > 2 else 0
+    if guild_id_override is not None:
+        guild_id = guild_id_override
+        page = page_override if page_override is not None else 0
+    else:
+        parts = query.data.split(":")
+        guild_id = int(parts[1])
+        page = int(parts[2]) if len(parts) > 2 else 0
 
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_by_telegram_id(session, user_id)
@@ -534,23 +538,25 @@ async def guild_join_do_callback(update: Update, context: ContextTypes.DEFAULT_T
         await show_guild_hub(query, context, user_id, is_message=False)
     else:
         # Qaytadan view ga o'tish
-        query.data = f"guild_view:{guild_id}:{page}"
-        await guild_view_callback(update, context)
+        await guild_view_callback(update, context, guild_id_override=guild_id, page_override=page)
 
 
 # ============================================================
 # 6. A'ZOLAR RO'YXATI VA BOSHQARUVI
 # ============================================================
 
-async def guild_members_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def guild_members_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, page_override: Optional[int] = None):
     """Gildiya a'zolari ro'yxati"""
     query = update.callback_query
     user_id = query.from_user.id
 
-    try:
-        page = int(query.data.split(":")[1])
-    except Exception:
-        page = 0
+    if page_override is not None:
+        page = page_override
+    else:
+        try:
+            page = int(query.data.split(":")[1])
+        except Exception:
+            page = 0
 
     limit = 8
     offset = page * limit
@@ -603,14 +609,18 @@ async def guild_members_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.edit_message_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(buttons))
 
 
-async def guild_member_manage_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def guild_member_manage_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, mem_id_override: Optional[int] = None, page_override: Optional[int] = None):
     """A'zo ustidan boshqaruv (Lavozim berish, Haydash)"""
     query = update.callback_query
     user_id = query.from_user.id
 
-    parts = query.data.split(":")
-    target_mem_id = int(parts[1])
-    page = int(parts[2]) if len(parts) > 2 else 0
+    if mem_id_override is not None:
+        target_mem_id = mem_id_override
+        page = page_override if page_override is not None else 0
+    else:
+        parts = query.data.split(":")
+        target_mem_id = int(parts[1])
+        page = int(parts[2]) if len(parts) > 2 else 0
 
     async with AsyncSessionLocal() as session:
         actor = await crud.get_user_by_telegram_id(session, user_id)
@@ -680,8 +690,7 @@ async def guild_role_set_callback(update: Update, context: ContextTypes.DEFAULT_
 
     await query.answer(msg[:150], show_alert=True)
     # Qaytadan a'zo panelini ko'rsatish
-    query.data = f"guild_mem_manage:{target_mem_id}:{page}"
-    await guild_member_manage_callback(update, context)
+    await guild_member_manage_callback(update, context, mem_id_override=target_mem_id, page_override=page)
 
 
 async def guild_kick_ask_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -724,24 +733,29 @@ async def guild_kick_do_callback(update: Update, context: ContextTypes.DEFAULT_T
         ok, msg = await crud.kick_guild_member(session, user_id, target_mem_id)
 
     await query.answer(msg[:150], show_alert=True)
-    query.data = f"guild_members:{page}"
-    await guild_members_callback(update, context)
+    await guild_members_callback(update, context, page_override=page)
 
 
 # ============================================================
 # 7. ARIZALARNI KO'RIB CHIQISH (Officer+)
 # ============================================================
 
-async def guild_apps_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def guild_apps_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, page_override: Optional[int] = None):
     """Gildiyaga tushgan arizalar ro'yxati"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
     user_id = query.from_user.id
 
-    try:
-        page = int(query.data.split(":")[1])
-    except Exception:
-        page = 0
+    if page_override is not None:
+        page = page_override
+    else:
+        try:
+            page = int(query.data.split(":")[1])
+        except Exception:
+            page = 0
 
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_by_telegram_id(session, user_id)
@@ -799,8 +813,7 @@ async def guild_app_do_callback(update: Update, context: ContextTypes.DEFAULT_TY
         ok, msg = await crud.handle_guild_application(session, user_id, app_id, action)
 
     await query.answer(msg[:150], show_alert=True)
-    query.data = f"guild_apps:{page}"
-    await guild_apps_callback(update, context)
+    await guild_apps_callback(update, context, page_override=page)
 
 
 # ============================================================

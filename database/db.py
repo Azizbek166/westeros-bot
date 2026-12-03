@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime, timedelta
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
@@ -82,9 +83,9 @@ async def init_db():
         async with engine.begin() as conn:
             await conn.run_sync(models.Base.metadata.create_all)
     except Exception as e:
-        if "sqlite" not in engine.url.drivername:
-            logger.error(f"⚠️ PostgreSQL serveriga ulanib bo'lmadi ({e}). Server muddati tugagan yoki o'chirilgan bo'lishi mumkin.")
-            logger.warning("🔄 Bot avtomatik tarzda mustaqil SQLite bazasiga o'tkazilmoqda!")
+        allow_fallback = os.getenv("ALLOW_SQLITE_FALLBACK", "false").strip().lower() in ("1", "true", "yes")
+        if "sqlite" not in engine.url.drivername and allow_fallback:
+            logger.error(f"⚠️ PostgreSQL serveriga ulanib bo'lmadi ({e}). ALLOW_SQLITE_FALLBACK=true bo'lgani uchun SQLite ga o'tilmoqda.")
             from config import DEFAULT_DB_PATH
             fallback_url = f"sqlite+aiosqlite:///{DEFAULT_DB_PATH}"
             engine = create_custom_engine(fallback_url)
@@ -92,6 +93,11 @@ async def init_db():
             async with engine.begin() as conn:
                 await conn.run_sync(models.Base.metadata.create_all)
         else:
+            if "sqlite" not in engine.url.drivername:
+                logger.critical(
+                    f"🚨 PostgreSQL serveriga ulanib bo'lmadi ({e}). "
+                    "O'yinchilar ma'lumotlarini himoyalash uchun bo'sh SQLite bazasiga avtomatik o'tish bloklandi!"
+                )
             raise
 
     async with engine.begin() as conn:

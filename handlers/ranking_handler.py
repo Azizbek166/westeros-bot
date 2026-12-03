@@ -96,7 +96,7 @@ async def format_xp_text(session) -> str:
             lines.append(
                 f"{med} **{escape_md(name)}**{t_badge}\n"
                 f"     {h_emoji} {escape_md(h_name)} — **{lvl}-daraja** ({xp_desc})\n"
-                f"     └ 👑 Unvon: *{title_name}*"
+                f"     └ 👑 Unvon: *{escape_md(title_name)}*"
             )
 
     lines.append(footer)
@@ -308,7 +308,7 @@ async def format_houses_text(session) -> str:
         for idx, h in enumerate(top_houses):
             med = MEDALS[idx] if idx < len(MEDALS) else f"{idx+1}."
             lines.append(
-                f"{med} {h.emoji} **{escape_md(h.name)}** ({h.region})\n"
+                f"{med} {h.emoji} **{escape_md(h.name)}** ({escape_md(h.region)})\n"
                 f"     🏆 Nufuz: **{h.prestige:,}** | 🪙 G'azna: **{h.gold:,}**"
             )
     lines.append("\n_Xonadon nufuzi barcha a'zolarning urushdagi zafarlari va qal'alar soniga bog'liq._")
@@ -338,7 +338,7 @@ async def format_champion_text(session) -> str:
         u_name = get_user_display_name(u)
         h_name = h.name if h else "Mustaqil"
         h_emoji = h.emoji if h else "🏰"
-        t_title = f" «{u.title}»" if getattr(u, "title", None) else ""
+        t_title = f" «{escape_md(u.title)}»" if getattr(u, "title", None) else ""
 
         if held_kl:
             title_text = "👑 **TEMIR TAXT VA KING'S LANDING AMALDAGI SOHIBI:**"
@@ -429,6 +429,16 @@ def get_ranking_keyboard(category: str = "prestige", period: str = "all") -> Inl
     return InlineKeyboardMarkup(buttons)
 
 
+def _fit_telegram_limit(text: str, max_len: int = 3950) -> str:
+    """Telegram 4096 belgilik limitdan oshmasligi uchun matnni qator bo'ylab xavfsiz qisqartirish."""
+    if not text or len(text) <= max_len:
+        return text
+    cut = text[: max_len - 40]
+    if "\n" in cut:
+        cut = cut.rsplit("\n", 1)[0]
+    return cut + "\n\n_... (to'liq hisobot qisqartirildi)_"
+
+
 async def show_ranking_hub(target, user_id: int, category: str = "prestige", period: str = "all", is_message: bool = True, is_group: bool = False):
     """Reyting jadvalini shakllantirish va yuborish"""
     async with AsyncSessionLocal() as session:
@@ -464,26 +474,36 @@ async def show_ranking_hub(target, user_id: int, category: str = "prestige", per
         group_footer = (
             "\n💡 _Boshqa reytinglar: /top xp, /top hafta, /top oltin, /top otgan_hafta, /top armiya, /top qalalar, /top urush, /top ajdar, /top duelchilar, /top taxt_"
         )
-        full_text = text + group_footer
+        full_text = _fit_telegram_limit(text, max_len=3800) + group_footer
         clean_kb = ReplyKeyboardRemove()
         try:
             await target.reply_text(full_text, parse_mode="Markdown", reply_markup=clean_kb)
         except Exception:
-            await target.reply_text(full_text, parse_mode=None, reply_markup=clean_kb)
+            clean_full = full_text.replace("**", "").replace("*", "").replace("`", "").replace("_", "")
+            await target.reply_text(_fit_telegram_limit(clean_full, 4000), parse_mode=None, reply_markup=clean_kb)
         return
 
     # Shaxsiy chatda interaktiv klaviatura bilan ko'rsatiladi
+    safe_text = _fit_telegram_limit(text, max_len=3950)
+    plain_text = _fit_telegram_limit(safe_text.replace("**", "").replace("*", "").replace("`", "").replace("_", ""), max_len=4000)
     kb = get_ranking_keyboard(category=category, period=period)
     if is_message:
         try:
-            await target.reply_text(text, parse_mode="Markdown", reply_markup=kb)
+            await target.reply_text(safe_text, parse_mode="Markdown", reply_markup=kb)
         except Exception:
-            await target.reply_text(text, parse_mode=None, reply_markup=kb)
+            await target.reply_text(plain_text, parse_mode=None, reply_markup=kb)
     else:
         try:
-            await target.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
-        except Exception:
-            await target.edit_message_text(text, parse_mode=None, reply_markup=kb)
+            await target.edit_message_text(safe_text, parse_mode="Markdown", reply_markup=kb)
+        except Exception as e:
+            if "message is not modified" in str(e).lower():
+                return
+            try:
+                await target.edit_message_text(plain_text, parse_mode=None, reply_markup=kb)
+            except Exception as e2:
+                if "message is not modified" in str(e2).lower():
+                    return
+                logger.warning(f"show_ranking_hub edit fallback error: {e2}")
 
 
 async def ranking_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

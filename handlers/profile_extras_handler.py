@@ -2,6 +2,7 @@
 Profil Studiyasi Bezaklari Telegram Handler (prefiks: pfx_).
 """
 import logging
+from typing import Optional
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
@@ -205,17 +206,23 @@ async def pfx_text_input_handler(update: Update, context: ContextTypes.DEFAULT_T
     await update.message.reply_text(msg)
 
 
-async def pfx_admin_mod_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def pfx_admin_mod_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, target_id_override: Optional[int] = None):
     query = update.callback_query
     uid = query.from_user.id
     if not is_admin(uid) and uid != OWNER_ID:
         await query.answer("❌ Faqat admin!", show_alert=True)
         return
-    await query.answer()
-    parts = (query.data or "").split(":")
-    if len(parts) < 2 or not parts[1].isdigit():
-        return
-    target_id = int(parts[1])
+    try:
+        await query.answer()
+    except Exception:
+        pass
+    if target_id_override is not None:
+        target_id = target_id_override
+    else:
+        parts = (query.data or "").split(":")
+        if len(parts) < 2 or not parts[1].isdigit():
+            return
+        target_id = int(parts[1])
     async with AsyncSessionLocal() as session:
         info = await admin_get_user_profile_extras(session, target_id)
     if not info.get("found"):
@@ -253,8 +260,7 @@ async def pfx_admin_clear_callback(update: Update, context: ContextTypes.DEFAULT
     async with AsyncSessionLocal() as session:
         ok, msg = await admin_clear_user_profile_text(session, target_id, field)
     await query.answer(msg, show_alert=True)
-    query.data = f"pfx_adm_mod:{target_id}"
-    await pfx_admin_mod_callback(update, context)
+    await pfx_admin_mod_callback(update, context, target_id_override=target_id)
 
 
 async def pfx_sec_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):

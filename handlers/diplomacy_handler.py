@@ -523,9 +523,8 @@ async def send_rf_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Qal'aga harbiy yordam menyusiga yo'naltirish"""
     query = update.callback_query
     castle_id = int(query.data.split(":")[1])
-    query.data = f"def_rf_menu:{castle_id}"
     from handlers.battle_handler import def_rf_menu_callback
-    await def_rf_menu_callback(update, context)
+    await def_rf_menu_callback(update, context, terr_id_override=castle_id)
 
 
 async def diplo_break_prompt_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):

@@ -5269,6 +5269,16 @@ async def release_user_dragon(session: AsyncSession, user_id: int, dragon_id: in
             except Exception:
                 pass
 
+    # Ajdarlar duelidagi tashqi kalit (FK) bog'lanishlarini tozalash
+    await session.execute(
+        update(models.DragonDuel)
+        .where(models.DragonDuel.defender_dragon_id == dragon.id)
+        .values(defender_dragon_id=None)
+    )
+    await session.execute(
+        delete(models.DragonDuel).where(models.DragonDuel.challenger_dragon_id == dragon.id)
+    )
+
     dragon_name = dragon.name
     await session.delete(dragon)
     await session.commit()

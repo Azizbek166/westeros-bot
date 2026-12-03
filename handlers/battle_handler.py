@@ -1229,7 +1229,7 @@ async def send_march_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 pass
 
 
-async def def_rf_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def def_rf_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, terr_id_override: int = None):
     """Himoyachi uchun garnizon kuchaytirish menyusi"""
     query = update.callback_query
     if query:
@@ -1239,7 +1239,7 @@ async def def_rf_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
             pass
 
     try:
-        terr_id = int(query.data.split(":")[1])
+        terr_id = terr_id_override if terr_id_override is not None else int(query.data.split(":")[1])
         user_id = query.from_user.id
 
         async with AsyncSessionLocal() as session:
@@ -1432,8 +1432,7 @@ async def def_send_rf_callback(update: Update, context: ContextTypes.DEFAULT_TYP
             pass
 
         # Garnizon menyusini to'g'ridan-to'g'ri yangilaymiz (foydalanuvchi yangi hisobni darhol ko'radi)
-        query.data = f"def_rf_menu:{terr_id}"
-        await def_rf_menu_callback(update, context)
+        await def_rf_menu_callback(update, context, terr_id_override=terr_id)
     except Exception as e:
         logger.error(f"def_send_rf_callback error: {e}", exc_info=True)
         try:
