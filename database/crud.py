@@ -921,19 +921,26 @@ async def recruit_troops(
     amount: int,
     gold_cost: int,
     iron_cost: int,
-) -> bool:
+) -> Tuple[bool, bool]:
     """Yangi askarlarni yollash va resurslarni yechish"""
-    user = await get_user_any(session, user_id)
+    user_res = await session.execute(
+        select(models.User).where(models.User.id == user_id).with_for_update()
+    )
+    user = user_res.scalar_one_or_none()
     if not user:
-        return False
+        user = await get_user_any(session, user_id)
+    if not user:
+        return False, False
 
-    if user.gold < gold_cost or user.iron < iron_cost:
-        return False
+    if (user.gold or 0) < gold_cost or (user.iron or 0) < iron_cost:
+        return False, False
 
-    army_res = await session.execute(select(models.Army).where(models.Army.user_id == user_id))
+    army_res = await session.execute(
+        select(models.Army).where(models.Army.user_id == user.id).with_for_update()
+    )
     army = army_res.scalar_one_or_none()
     if not army:
-        army = models.Army(user_id=user_id, infantry=0, archers=0, cavalry=0, spearmen=0, special_troops=0)
+        army = models.Army(user_id=user.id, infantry=0, archers=0, cavalry=0, spearmen=0, special_troops=0)
         session.add(army)
         await session.flush()
 
@@ -942,7 +949,7 @@ async def recruit_troops(
     user.iron -= iron_cost
 
     # Armiyani ko'paytirish
-    current = getattr(army, unit_type, 0)
+    current = getattr(army, unit_type, 0) or 0
     setattr(army, unit_type, current + amount)
     army.updated_at = datetime.utcnow()
 
@@ -971,7 +978,7 @@ async def recruit_troops(
     unit_label = UNIT_NAMES_UZ.get(unit_type, unit_type)
     await log_player_activity(
         session=session,
-        user_id=user_id,
+        user_id=user.id,
         action_type="recruit_troops",
         details=f"🛡️ Kazarmada +{amount} ta {unit_label} yolladi",
         amount_gold=-gold_cost,
@@ -1005,21 +1012,33 @@ async def create_battle_march(
     siege_towers: int = 0,
     champion: Optional[str] = None,
 ) -> models.BattleMarch:
-    """Yangi harbiy yurishni ro'yxatga olish"""
-    # O'yinchining armiyasidan yuborilgan qismini ayirish
-    army_res = await session.execute(select(models.Army).where(models.Army.user_id == attacker_user_id))
+    """Yangi harbiy yurishni ro'yxatga olish (atomik qator blokirovkasi bilan)"""
+    army_res = await session.execute(
+        select(models.Army).where(models.Army.user_id == attacker_user_id).with_for_update()
+    )
     army = army_res.scalar_one_or_none()
-    march_champ = champion
-    if army:
-        army.infantry = max(0, army.infantry - infantry)
-        army.archers = max(0, army.archers - archers)
-        army.cavalry = max(0, army.cavalry - cavalry)
-        army.spearmen = max(0, army.spearmen - spearmen)
-        army.special_troops = max(0, army.special_troops - special_troops)
-        army.catapults = max(0, (army.catapults or 0) - catapults)
-        army.siege_towers = max(0, (army.siege_towers or 0) - siege_towers)
-        if not march_champ:
-            march_champ = army.champion
+    if not army:
+        raise ValueError("Armiya topilmadi.")
+
+    if (
+        (army.infantry or 0) < infantry
+        or (army.archers or 0) < archers
+        or (army.cavalry or 0) < cavalry
+        or (army.spearmen or 0) < spearmen
+        or (army.special_troops or 0) < special_troops
+        or (army.catapults or 0) < catapults
+        or (army.siege_towers or 0) < siege_towers
+    ):
+        raise ValueError("Qo'shinda yetarli askar mavjud emas (ehtimol yurish allaqachon yuborilgan).")
+
+    army.infantry = (army.infantry or 0) - infantry
+    army.archers = (army.archers or 0) - archers
+    army.cavalry = (army.cavalry or 0) - cavalry
+    army.spearmen = (army.spearmen or 0) - spearmen
+    army.special_troops = (army.special_troops or 0) - special_troops
+    army.catapults = (army.catapults or 0) - catapults
+    army.siege_towers = (army.siege_towers or 0) - siege_towers
+    march_champ = champion or army.champion
 
     arrival_time = datetime.utcnow() + timedelta(minutes=duration_minutes)
 
@@ -2302,11 +2321,16 @@ async def send_castle_reinforcements(
 ) -> Tuple[bool, str]:
     """Ittifoqchi qal'aga mudofaa uchun qo'shin (garnizon) yordami yuborish"""
     user = await get_user_any(session, user_id)
-    territory = await session.get(models.Territory, target_territory_id)
+    terr_res = await session.execute(
+        select(models.Territory).where(models.Territory.id == target_territory_id).with_for_update()
+    )
+    territory = terr_res.scalar_one_or_none()
     if not user or not territory:
         return False, "Foydalanuvchi yoki qal'a topilmadi."
 
-    army_res = await session.execute(select(models.Army).where(models.Army.user_id == user.id))
+    army_res = await session.execute(
+        select(models.Army).where(models.Army.user_id == user.id).with_for_update()
+    )
     army = army_res.scalar_one_or_none()
     if not army:
         return False, "Armiya topilmadi."
@@ -2345,7 +2369,10 @@ async def send_castle_reinforcements_proportional(
 ) -> Tuple[bool, str, Dict[str, int]]:
     """O'yinchi armiyasidan mutanosib ravishda qal'a garnizoniga askar joylashtirish"""
     user = await get_user_any(session, user_id)
-    territory = await session.get(models.Territory, target_territory_id)
+    terr_res = await session.execute(
+        select(models.Territory).where(models.Territory.id == target_territory_id).with_for_update()
+    )
+    territory = terr_res.scalar_one_or_none()
     if not user or not territory:
         return False, "Foydalanuvchi yoki qal'a topilmadi.", {}
 
@@ -2367,7 +2394,9 @@ async def send_castle_reinforcements_proportional(
     if not is_own and not is_ally and territory.owner_house_id is not None:
         return False, "❌ Siz faqat o'z xonadoningiz yoki rasmiy ittifoqchingiz qal'asiga mudofaa askarlarini joylashtira olasiz!", {}
 
-    army_res = await session.execute(select(models.Army).where(models.Army.user_id == user.id))
+    army_res = await session.execute(
+        select(models.Army).where(models.Army.user_id == user.id).with_for_update()
+    )
     army = army_res.scalar_one_or_none()
     if not army:
         return False, "Armiya topilmadi.", {}
@@ -2439,7 +2468,10 @@ async def withdraw_castle_reinforcements(
 ) -> Tuple[bool, str, Dict[str, int]]:
     """Qal'a garnizonidan askarlarni mutanosib ravishda o'yinchining shaxsiy armiyasiga qaytarib olish"""
     user = await get_user_any(session, user_id)
-    territory = await session.get(models.Territory, territory_id)
+    terr_res = await session.execute(
+        select(models.Territory).where(models.Territory.id == territory_id).with_for_update()
+    )
+    territory = terr_res.scalar_one_or_none()
     if not user or not territory:
         return False, "Foydalanuvchi yoki qal'a topilmadi.", {}
 
@@ -2457,7 +2489,9 @@ async def withdraw_castle_reinforcements(
     if not can_withdraw:
         return False, "❌ Qal'a garnizonidan askarlarni qaytarib olish huquqi faqat Xonadon Lordiga yoki qal'ani shaxsan zabt etgan sarkardaga berilgan!", {}
 
-    army_res = await session.execute(select(models.Army).where(models.Army.user_id == user.id))
+    army_res = await session.execute(
+        select(models.Army).where(models.Army.user_id == user.id).with_for_update()
+    )
     army = army_res.scalar_one_or_none()
     if not army:
         army = models.Army(
@@ -5921,17 +5955,35 @@ async def create_house_trade(
     if offer_amount <= 0 or request_amount <= 0:
         return False, "❌ Resurs miqdori 0 dan katta bo'lishi kerak!", None
 
+    # Anti-cheat: Barcha kanal (/createtrade, tugmalar, Mini App) uchun bozor nisbati tekshiruvi
+    from core.anti_cheat import validate_market_trade_offer
+    is_fair, fair_msg = validate_market_trade_offer(
+        offer_type=offer_resource,
+        offer_amount=offer_amount,
+        request_type=request_resource,
+        request_amount=request_amount,
+    )
+    if not is_fair:
+        return False, fair_msg, None
+
+    # Qator blokirovkasi (concurrent ikki marta escrow yechilmasligi uchun)
+    u_locked = (
+        await session.execute(select(models.User).where(models.User.id == user.id).with_for_update())
+    ).scalar_one_or_none()
+    if not u_locked or not u_locked.house_id:
+        return False, "❌ Foydalanuvchi topilmadi.", None
+
     res_names = {"food": "🌾 Don", "iron": "⛓️ Temir", "gold": "🪙 Oltin"}
-    cur_val = getattr(user, offer_resource, 0) or 0
+    cur_val = getattr(u_locked, offer_resource, 0) or 0
     if cur_val < offer_amount:
         return False, f"❌ Sizda yetarli {res_names[offer_resource]} yo'q!\nKerak: {offer_amount:,} (Sizda: {cur_val:,})", None
 
     # Zaxiraga olish
-    setattr(user, offer_resource, cur_val - offer_amount)
+    setattr(u_locked, offer_resource, cur_val - offer_amount)
 
     trade = models.HouseTrade(
-        seller_user_id=user.id,
-        seller_house_id=user.house_id,
+        seller_user_id=u_locked.id,
+        seller_house_id=u_locked.house_id,
         offer_resource=offer_resource,
         offer_amount=offer_amount,
         request_resource=request_resource,
@@ -6052,13 +6104,33 @@ async def fulfill_house_trade(session: AsyncSession, buyer_user_id: int, trade_i
         await session.rollback()
         return False, "❌ Ushbu savdo loti allaqachon boshqa lord tomonidan xarid qilindi yoki bekor qilindi."
 
-    # Resurslar o'tkazmasi
-    setattr(buyer, trade.request_resource, buyer_res - trade.request_amount)
-    buyer_get = getattr(buyer, trade.offer_resource, 0) or 0
-    setattr(buyer, trade.offer_resource, buyer_get + trade.offer_amount)
+    # Xaridor va sotuvchini deadlock'siz tartibda bloklab olish
+    pair_ids = sorted({buyer.id, trade.seller_user_id})
+    locked_users_res = await session.execute(
+        select(models.User).where(models.User.id.in_(pair_ids)).order_by(models.User.id).with_for_update()
+    )
+    locked_by_id = {u.id: u for u in locked_users_res.scalars().all()}
+    buyer_locked = locked_by_id.get(buyer.id)
+    seller_locked = locked_by_id.get(trade.seller_user_id)
+    if not buyer_locked or not seller_locked:
+        await session.rollback()
+        return False, "Sotuvchi yoki xaridor topilmadi."
 
-    seller_get = getattr(seller, trade.request_resource, 0) or 0
-    setattr(seller, trade.request_resource, seller_get + trade.request_amount)
+    buyer_res_locked = getattr(buyer_locked, trade.request_resource, 0) or 0
+    if buyer_res_locked < trade.request_amount:
+        await session.rollback()
+        return False, f"❌ Sizda yetarli {res_names.get(trade.request_resource, '')} yo'q!\nKerak: {trade.request_amount:,} (Sizda: {buyer_res_locked:,})"
+
+    # Resurslar o'tkazmasi
+    setattr(buyer_locked, trade.request_resource, buyer_res_locked - trade.request_amount)
+    buyer_get = getattr(buyer_locked, trade.offer_resource, 0) or 0
+    setattr(buyer_locked, trade.offer_resource, buyer_get + trade.offer_amount)
+
+    seller_get = getattr(seller_locked, trade.request_resource, 0) or 0
+    setattr(seller_locked, trade.request_resource, seller_get + trade.request_amount)
+
+    seller = seller_locked
+    buyer = buyer_locked
 
     seller_house = await session.get(models.House, trade.seller_house_id)
     buyer_house = await session.get(models.House, buyer.house_id)

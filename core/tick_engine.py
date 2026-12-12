@@ -18,6 +18,7 @@ from data.artifacts_data import ARTIFACTS_DATA
 from config import COMMUNITY_CHANNEL_ID, COMMUNITY_CHANNEL_URL, escape_md
 
 logger = logging.getLogger(__name__)
+_march_process_lock = asyncio.Lock()
 
 
 async def format_and_broadcast_major_battle_story(
@@ -194,13 +195,20 @@ async def process_due_marches(bot_app=None):
     """
     Manziliga yetib borgan barcha harbiy yurishlarni hisoblab yakunlash
     """
+    async with _march_process_lock:
+        await _process_due_marches_locked(bot_app=bot_app)
+
+
+async def _process_due_marches_locked(bot_app=None):
     async with AsyncSessionLocal() as session:
         now = datetime.utcnow()
         result = await session.execute(
-            select(models.BattleMarch).where(
+            select(models.BattleMarch)
+            .where(
                 models.BattleMarch.status == "marching",
                 models.BattleMarch.arrival_time <= now,
             )
+            .with_for_update(skip_locked=True)
         )
         marches = result.scalars().all()
 
@@ -219,7 +227,11 @@ async def process_due_marches(bot_app=None):
                 is_shielded, shield_until, defender_name = await crud.get_territory_shield_status(session, territory)
                 if is_shielded:
                     march.status = "shield_blocked"
-                    att_army_obj = await crud.get_user_army(session, attacker.id)
+                    att_army_obj = (
+                        await session.execute(
+                            select(models.Army).where(models.Army.user_id == attacker.id).with_for_update()
+                        )
+                    ).scalar_one_or_none()
                     if att_army_obj:
                         att_army_obj.infantry = (att_army_obj.infantry or 0) + (march.infantry or 0)
                         att_army_obj.archers = (att_army_obj.archers or 0) + (march.archers or 0)
@@ -289,6 +301,7 @@ async def process_due_marches(bot_app=None):
                 def_house_name = "Mustaqil/Garnizon"
                 def_art_bonuses = {}
                 old_owner_house_id = territory.owner_house_id
+                old_conquered_by_user_id = getattr(territory, "conquered_by_user_id", None)
                 if old_owner_house_id:
                     def_house = await session.get(models.House, old_owner_house_id)
                     if def_house:
@@ -371,8 +384,14 @@ async def process_due_marches(bot_app=None):
                 if castle_defense_dmg > 0:
                     territory.defense = max(50, territory.defense - castle_defense_dmg)
 
-                # Tirik qolgan hujumchilarni armiyaga qaytarish
-                attacker_army_obj = att_army_obj or (await crud.get_user_army(session, attacker.id))
+                # Tirik qolgan hujumchilarni armiyaga qaytarish (qator blokirovkasi bilan)
+                attacker_army_obj = (
+                    await session.execute(
+                        select(models.Army).where(models.Army.user_id == attacker.id).with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if not attacker_army_obj:
+                    attacker_army_obj = await crud.get_user_army(session, attacker.id)
                 if attacker_army_obj:
                     attacker_army_obj.infantry = (attacker_army_obj.infantry or 0) + battle_res["remaining_attacker"]["infantry"]
                     attacker_army_obj.archers = (attacker_army_obj.archers or 0) + battle_res["remaining_attacker"]["archers"]
@@ -615,8 +634,8 @@ async def process_due_marches(bot_app=None):
                         )
                         asyncio.create_task(notify_house_group(bot_app, old_owner_house_id, grp_def_win_text, parse_mode="HTML"))
 
-                # Himoyachi user_id sini to'g'ri aniqlash (shaxsiy qal'a egasi yoki xonadon lordi)
-                actual_def_user_id = getattr(territory, "conquered_by_user_id", None)
+                # Himoyachi user_id sini to'g'ri aniqlash (zabt etilishidan oldingi shaxsiy qal'a egasi yoki xonadon lordi)
+                actual_def_user_id = old_conquered_by_user_id
                 if not actual_def_user_id and old_owner_house_id:
                     try:
                         h_lord = await session.execute(
@@ -765,7 +784,13 @@ async def process_due_marches(bot_app=None):
                         session.add(march)
                         # FAQAT agar tirik qolgan qo'shinlar try blokida armiyaga qaytarilmagan bo'lsa failsafe refund beriladi!
                         if attacker and not troops_returned:
-                            army = await crud.get_user_army(session, attacker.id)
+                            army = (
+                                await session.execute(
+                                    select(models.Army).where(models.Army.user_id == attacker.id).with_for_update()
+                                )
+                            ).scalar_one_or_none()
+                            if not army:
+                                army = await crud.get_user_army(session, attacker.id)
                             if army:
                                 army.infantry = (army.infantry or 0) + (march.infantry or 0)
                                 army.archers = (army.archers or 0) + (march.archers or 0)

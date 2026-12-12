@@ -1,5 +1,6 @@
+import asyncio
 import json
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import models
@@ -11,6 +12,8 @@ from config import (
     UPKEEP_FOOD_PER_SPECIAL,
 )
 from core.balance import ECONOMY
+
+_hourly_tick_lock = asyncio.Lock()
 
 
 def calculate_army_upkeep(army: models.Army, weather_type: str = "normal") -> float:
@@ -29,8 +32,12 @@ def calculate_army_upkeep(army: models.Army, weather_type: str = "normal") -> fl
     return base
 
 
-async def calculate_hourly_income(session: AsyncSession, user: models.User, weather_type: str = "normal") -> Dict[str, int]:
-    """O'yinchining hududlari, temir koni, don tegirmoni va bazaviy soatlik daromadlari"""
+def _compute_income_totals(
+    user: models.User,
+    house_terr_income: Tuple[int, int, int],
+    weather_type: str = "normal",
+) -> Dict[str, int]:
+    """O'yinchining bazaviy, bino va xonadon hududlari daromadini hisoblash."""
     mine_lvl = getattr(user, "iron_mine_level", 1) or 1
     mine_iron = mine_lvl * ECONOMY.mine_iron_per_level
 
@@ -46,21 +53,11 @@ async def calculate_hourly_income(session: AsyncSession, user: models.User, weat
         total_food = base_food
         total_iron = base_iron
     else:
-        # Xonadonga qarashli hududlar daromadidan ulush (Qal'a darajasiga ko'ra bonus bilan)
-        res = await session.execute(
-            select(models.Territory).where(models.Territory.owner_house_id == user.house_id)
-        )
-        territories = res.scalars().all()
-
+        raw_g, raw_f, raw_i = house_terr_income
         divisor = ECONOMY.house_territory_share_divisor
-        tier_bonus = ECONOMY.castle_level_income_bonus_per_tier
-        terr_gold = sum(int((t.gold_income or 0) * (1.0 + (max(1, getattr(t, 'castle_level', 1) or 1) - 1) * tier_bonus)) for t in territories) // divisor
-        terr_food = sum(int((t.food_income or 0) * (1.0 + (max(1, getattr(t, 'castle_level', 1) or 1) - 1) * tier_bonus)) for t in territories) // divisor
-        terr_iron = sum(int((t.iron_income or 0) * (1.0 + (max(1, getattr(t, 'castle_level', 1) or 1) - 1) * tier_bonus)) for t in territories) // divisor
-
-        total_gold = base_gold + terr_gold
-        total_food = base_food + terr_food
-        total_iron = base_iron + terr_iron
+        total_gold = base_gold + (raw_g // divisor)
+        total_food = base_food + (raw_f // divisor)
+        total_iron = base_iron + (raw_i // divisor)
 
     # Yozgi mo'l-ko'llik: Oltin va oziq-ovqat daromadiga bonus
     if weather_type == "summer_abundance":
@@ -80,49 +77,102 @@ async def calculate_hourly_income(session: AsyncSession, user: models.User, weat
     }
 
 
+def _sum_house_territory_income(territories) -> Tuple[int, int, int]:
+    tier_bonus = ECONOMY.castle_level_income_bonus_per_tier
+    terr_gold = sum(int((t.gold_income or 0) * (1.0 + (max(1, getattr(t, 'castle_level', 1) or 1) - 1) * tier_bonus)) for t in territories)
+    terr_food = sum(int((t.food_income or 0) * (1.0 + (max(1, getattr(t, 'castle_level', 1) or 1) - 1) * tier_bonus)) for t in territories)
+    terr_iron = sum(int((t.iron_income or 0) * (1.0 + (max(1, getattr(t, 'castle_level', 1) or 1) - 1) * tier_bonus)) for t in territories)
+    return terr_gold, terr_food, terr_iron
+
+
+async def calculate_hourly_income(session: AsyncSession, user: models.User, weather_type: str = "normal") -> Dict[str, int]:
+    """O'yinchining hududlari, temir koni, don tegirmoni va bazaviy soatlik daromadlari"""
+    house_income = (0, 0, 0)
+    if user.house_id:
+        res = await session.execute(
+            select(models.Territory).where(models.Territory.owner_house_id == user.house_id)
+        )
+        house_income = _sum_house_territory_income(res.scalars().all())
+    return _compute_income_totals(user, house_income, weather_type=weather_type)
+
+
 async def process_hourly_tick(session: AsyncSession):
     """
-    Barcha o'yinchilar uchun soatlik iqtisodiy tick:
+    Barcha o'yinchilar uchun soatlik iqtisodiy tick (race-condition va N+1 xavfsiz):
     - Resurslar qo'shiladi (ob-havo inobatga olingan)
     - Oziq-ovqat iste'moli yechiladi
     - Agar Food = 0 bo'lsa, armiyada 5% askarlar ochlikdan qochib ketadi (Desertion)
+    - Kichik partiyalar va qator blokirovkasi (FOR UPDATE) orqali yurish/garnizon bilan to'qnashmaydi
     """
-    # Ob-havoni aniqlash
-    weather_type = "normal"
-    try:
-        w_res = await session.execute(
-            select(models.EventState).where(models.EventState.event_name == "world_weather")
+    async with _hourly_tick_lock:
+        # Ob-havoni aniqlash
+        weather_type = "normal"
+        try:
+            w_res = await session.execute(
+                select(models.EventState).where(models.EventState.event_name == "world_weather")
+            )
+            w_ev = w_res.scalar_one_or_none()
+            if w_ev and w_ev.data_json:
+                w_data = json.loads(w_ev.data_json)
+                weather_type = w_data.get("weather_type", "normal")
+        except Exception:
+            pass
+
+        # Barcha hudud daromadlarini xonadon bo'yicha bir so'rovda oldindan hisoblash
+        terr_res = await session.execute(
+            select(models.Territory).where(models.Territory.owner_house_id.isnot(None))
         )
-        w_ev = w_res.scalar_one_or_none()
-        if w_ev and w_ev.data_json:
-            w_data = json.loads(w_ev.data_json)
-            weather_type = w_data.get("weather_type", "normal")
-    except Exception:
-        pass
+        house_terrs: Dict[int, list] = {}
+        for t in terr_res.scalars().all():
+            house_terrs.setdefault(t.owner_house_id, []).append(t)
+        house_income_map: Dict[int, Tuple[int, int, int]] = {
+            h_id: _sum_house_territory_income(t_list)
+            for h_id, t_list in house_terrs.items()
+        }
 
-    users_res = await session.execute(select(models.User))
-    users = users_res.scalars().all()
+        id_res = await session.execute(select(models.User.id).order_by(models.User.id))
+        user_ids = [uid for (uid,) in id_res.all()]
 
-    for user in users:
-        await session.refresh(user, ["army"])
-        income = await calculate_hourly_income(session, user, weather_type=weather_type)
-        upkeep = calculate_army_upkeep(user.army, weather_type=weather_type)
+        batch_size = 25
+        for idx in range(0, len(user_ids), batch_size):
+            batch_ids = user_ids[idx : idx + batch_size]
+            users_res = await session.execute(
+                select(models.User)
+                .where(models.User.id.in_(batch_ids))
+                .order_by(models.User.id)
+                .with_for_update()
+            )
+            batch_users = users_res.scalars().all()
 
-        user.gold += income["gold"]
-        user.iron += income["iron"]
+            armies_res = await session.execute(
+                select(models.Army)
+                .where(models.Army.user_id.in_(batch_ids))
+                .order_by(models.Army.user_id)
+                .with_for_update()
+            )
+            armies_by_uid: Dict[int, models.Army] = {a.user_id: a for a in armies_res.scalars().all()}
 
-        net_food = income["food"] - int(upkeep)
-        if user.food + net_food >= 0:
-            user.food += net_food
-        else:
-            # Ocharchilik! Food = 0 va askarlar qochishi
-            user.food = 0
-            if user.army:
-                user.army.infantry = int(user.army.infantry * 0.95)
-                user.army.archers = int(user.army.archers * 0.95)
-                user.army.cavalry = int(user.army.cavalry * 0.95)
-                user.army.spearmen = int(user.army.spearmen * 0.95)
-                user.army.special_troops = int(user.army.special_troops * 0.95)
+            for user in batch_users:
+                army = armies_by_uid.get(user.id)
+                house_inc = house_income_map.get(user.house_id, (0, 0, 0)) if user.house_id else (0, 0, 0)
+                income = _compute_income_totals(user, house_inc, weather_type=weather_type)
+                upkeep = calculate_army_upkeep(army, weather_type=weather_type)
 
-    await session.commit()
+                user.gold = (user.gold or 0) + income["gold"]
+                user.iron = (user.iron or 0) + income["iron"]
+
+                net_food = income["food"] - int(upkeep)
+                if (user.food or 0) + net_food >= 0:
+                    user.food = (user.food or 0) + net_food
+                else:
+                    # Ocharchilik! Food = 0 va askarlar qochishi
+                    user.food = 0
+                    if army:
+                        army.infantry = int((army.infantry or 0) * 0.95)
+                        army.archers = int((army.archers or 0) * 0.95)
+                        army.cavalry = int((army.cavalry or 0) * 0.95)
+                        army.spearmen = int((army.spearmen or 0) * 0.95)
+                        army.special_troops = int((army.special_troops or 0) * 0.95)
+
+            await session.commit()
 

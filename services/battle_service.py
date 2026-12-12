@@ -241,24 +241,27 @@ async def dispatch_march_service(
     user_chars = await crud.get_user_characters(session, user.id)
     char_id = user_chars[0].id if user_chars else None
 
-    march = await crud.create_battle_march(
-        session=session,
-        attacker_user_id=user.id,
-        source_territory_id=terr.id,
-        target_territory_id=terr.id,
-        infantry=infantry,
-        archers=archers,
-        cavalry=cavalry,
-        spearmen=spearmen,
-        special_troops=special,
-        catapults=catapults,
-        siege_towers=siege_towers,
-        character_id=char_id,
-        duration_minutes=BASE_MARCH_MINUTES,
-        has_dragon=has_dragon,
-        dragon_tactic=dragon_tactic,
-        dragon_id=dragon_id_to_send,
-    )
+    try:
+        march = await crud.create_battle_march(
+            session=session,
+            attacker_user_id=user.id,
+            source_territory_id=terr.id,
+            target_territory_id=terr.id,
+            infantry=infantry,
+            archers=archers,
+            cavalry=cavalry,
+            spearmen=spearmen,
+            special_troops=special,
+            catapults=catapults,
+            siege_towers=siege_towers,
+            character_id=char_id,
+            duration_minutes=BASE_MARCH_MINUTES,
+            has_dragon=has_dragon,
+            dragon_tactic=dragon_tactic,
+            dragon_id=dragon_id_to_send,
+        )
+    except ValueError as ve:
+        return False, str(ve), None, set()
 
     # Himoyachi o'yinchilar Telegram ID larini yig'ish (xabarnoma uchun)
     defender_tg_ids: Set[int] = set()
