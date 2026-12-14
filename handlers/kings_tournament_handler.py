@@ -5,6 +5,7 @@
 import asyncio
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import desc, select
@@ -857,10 +858,13 @@ async def _render_kt_admin_menu(target, tg_user, context: ContextTypes.DEFAULT_T
         btns.extend([
             [
                 InlineKeyboardButton("➕ Ishtirokchi Qo'shish", callback_data=f"kt_adm_add_player:{t.id}"),
-                InlineKeyboardButton("📢 Kanal & Guruhga E'lon", callback_data=f"kt_adm_announce:{t.id}"),
+                InlineKeyboardButton("➖ Ishtirokchi Chiqarish", callback_data=f"kt_adm_rem_player:{t.id}"),
             ],
             [
-                InlineKeyboardButton("🤖 Avto-Jadvalni Yoqish/O'chirish", callback_data=f"kt_adm_toggle_auto:{t.id}"),
+                InlineKeyboardButton("📢 Kanal & Guruhga E'lon", callback_data=f"kt_adm_announce:{t.id}"),
+                InlineKeyboardButton("🤖 Avto-Jadval", callback_data=f"kt_adm_toggle_auto:{t.id}"),
+            ],
+            [
                 InlineKeyboardButton("📊 Reyting", callback_data=f"kt_leaderboard:{t.id}:{max(1, cur_day)}"),
             ],
             [InlineKeyboardButton("🔙 Turnir Paneli", callback_data="menu_kt")],
@@ -913,7 +917,25 @@ async def kt_adm_add_player_callback(update: Update, context: ContextTypes.DEFAU
     context.user_data["kt_awaiting_input"] = {"mode": "admin_add_player", "tournament_id": t_id}
     await _safe_send_or_edit(
         query,
-        "➕ **ISHTIROKCHI QO'SHISH**\n\nO'yinchining `@username` yoki Telegram ID raqamini yozing:",
+        "➕ **ISHTIROKCHI QO'SHISH**\n\n"
+        "O'yinchining `@username` yoki Telegram ID raqamini yozing.\n"
+        "_Bir nechta kishini birga qo'shish uchun har birini yangi qatordan yoki bo'sh joy bilan yuboring._",
+        InlineKeyboardMarkup([[InlineKeyboardButton("❌ Bekor qilish", callback_data="kt_admin_menu")]]),
+    )
+
+
+async def kt_adm_rem_player_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not is_admin(update.effective_user.id):
+        return
+    await query.answer()
+    t_id = int(query.data.split(":")[1])
+    context.user_data["kt_awaiting_input"] = {"mode": "admin_rem_player", "tournament_id": t_id}
+    await _safe_send_or_edit(
+        query,
+        "➖ **ISHTIROKCHINI CHIQARISH**\n\n"
+        "Turnirdan chiqariladigan o'yinchining `@username` yoki Telegram ID raqamini yozing.\n"
+        "_Bir nechta kishini birdaniga chiqarish uchun har birini yangi qatordan yoki bo'sh joy bilan yuboring._",
         InlineKeyboardMarkup([[InlineKeyboardButton("❌ Bekor qilish", callback_data="kt_admin_menu")]]),
     )
 
@@ -1145,29 +1167,49 @@ async def kt_text_input_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
         return
 
-    # Admin o'yinchi qo'shishi
+    # Admin o'yinchi qo'shishi (1 ta yoki bir nechta @username/ID)
     if mode == "admin_add_player" and is_admin(update.effective_user.id):
         context.user_data.pop("kt_awaiting_input", None)
         t_id = int(state_ctx["tournament_id"])
-        clean = text.lstrip("@").strip()
+        tokens = [tok.lstrip("@").strip() for tok in re.split(r"[\s,;]+", text) if tok.strip()]
+        results_lines = []
         async with AsyncSessionLocal() as session:
-            target_user = None
-            if clean.isdigit():
-                target_user = await crud.get_user_any(session, int(clean))
-            else:
-                target_user = (
-                    await session.execute(select(models.User).where(models.User.username.ilike(clean)))
-                ).scalar_one_or_none()
-            if not target_user:
-                await update.effective_message.reply_text(
-                    f"❌ O'yinchi topilmadi: `{escape_md(text)}`",
-                    parse_mode="Markdown",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️ Admin Panel", callback_data="kt_admin_menu")]]),
-                )
-                return
-            ok, msg, _ = await kt_svc.register_participant(session, t_id, target_user)
+            for clean in tokens[:40]:
+                target_user = None
+                if clean.isdigit():
+                    target_user = await crud.get_user_any(session, int(clean))
+                else:
+                    target_user = (
+                        await session.execute(select(models.User).where(models.User.username.ilike(clean)))
+                    ).scalar_one_or_none()
+                if not target_user:
+                    results_lines.append(f"❌ O'yinchi botda topilmadi: `@{escape_md(clean)}`")
+                    continue
+                _, msg, _ = await kt_svc.register_participant(session, t_id, target_user, by_admin=True)
+                results_lines.append(msg)
         await update.effective_message.reply_text(
-            msg,
+            "\n".join(results_lines) or "❌ Hech narsa kiritilmadi.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️ Admin Panel", callback_data="kt_admin_menu")]]),
+        )
+        return
+
+    # Admin o'yinchini chiqarishi (1 ta yoki bir nechta @username/ID)
+    if mode == "admin_rem_player" and is_admin(update.effective_user.id):
+        context.user_data.pop("kt_awaiting_input", None)
+        t_id = int(state_ctx["tournament_id"])
+        tokens = [tok.strip() for tok in re.split(r"[\s,;]+", text) if tok.strip()]
+        results_lines = []
+        async with AsyncSessionLocal() as session:
+            for tok in tokens[:40]:
+                _, msg = await kt_svc.admin_remove_participant(session, t_id, tok)
+                results_lines.append(msg)
+            counts = await kt_svc.get_participant_counts(session, t_id)
+            t = await session.get(models.KingsTournament, t_id)
+        if t:
+            results_lines.append(f"\n👥 Hozirgi ishtirokchilar: **{counts['total']}/{t.max_participants}**")
+        await update.effective_message.reply_text(
+            "\n".join(results_lines) or "❌ Hech narsa kiritilmadi.",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️ Admin Panel", callback_data="kt_admin_menu")]]),
         )
@@ -1220,6 +1262,7 @@ def register_kings_tournament_handlers(app: Application):
     app.add_handler(CallbackQueryHandler(kt_adm_create_week_callback, pattern="^kt_adm_create_week$"))
     app.add_handler(CallbackQueryHandler(kt_adm_create_custom_callback, pattern="^kt_adm_create_custom$"))
     app.add_handler(CallbackQueryHandler(kt_adm_add_player_callback, pattern="^kt_adm_add_player:[0-9]+$"))
+    app.add_handler(CallbackQueryHandler(kt_adm_rem_player_callback, pattern="^kt_adm_rem_player:[0-9]+$"))
     app.add_handler(CallbackQueryHandler(kt_adm_start_day_callback, pattern="^kt_adm_start_day:[0-9]+:[0-9]+$"))
     app.add_handler(CallbackQueryHandler(kt_adm_close_day_callback, pattern="^kt_adm_close_day:[0-9]+:[0-9]+$"))
     app.add_handler(CallbackQueryHandler(kt_adm_tiebreak_callback, pattern="^kt_adm_tiebreak:[0-9]+$"))

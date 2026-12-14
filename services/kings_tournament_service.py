@@ -8,7 +8,7 @@ import random
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import escape_md
@@ -167,7 +167,7 @@ async def get_participant(
 
 
 async def register_participant(
-    session: AsyncSession, tournament_id: int, user: models.User
+    session: AsyncSession, tournament_id: int, user: models.User, by_admin: bool = False
 ) -> Tuple[bool, str, Optional[models.KingsTournamentParticipant]]:
     """Ishtirokchini 40 kishilik King's Tournament ro'yxatiga qo'shadi (qator blokirovkasi bilan)."""
     t = (
@@ -182,7 +182,7 @@ async def register_participant(
         return False, "🏁 Bu turnir allaqachon yakunlangan.", None
 
     # Ro'yxatdan o'tish faqat registration bosqichida yoki 1-kun (Dushanba) yopilmasidan oldin ochiq
-    if t.status == "active" and (t.current_day > 1 or (t.current_day == 1 and t.current_stage_status == "closed")):
+    if not by_admin and t.status == "active" and (t.current_day > 1 or (t.current_day == 1 and t.current_stage_status == "closed")):
         return False, "🔒 Saralash bosqichi allaqachon boshlanib ketgan, yangi ishtirokchi qo'shib bo'lmaydi.", None
 
     existing = await get_participant(session, t.id, user.id)
@@ -228,6 +228,72 @@ async def unregister_participant(
     await session.delete(p)
     await session.commit()
     return True, "✅ Siz turnir ro'yxatidan chiqdingiz."
+
+
+async def admin_remove_participant(
+    session: AsyncSession, tournament_id: int, identifier: str
+) -> Tuple[bool, str]:
+    """Tashkilotchi tomonidan ishtirokchini (@username yoki Telegram ID bo'yicha) turnirdan chiqaradi."""
+    t = await session.get(models.KingsTournament, tournament_id)
+    if not t:
+        return False, "❌ Turnir topilmadi."
+    if t.status == "completed":
+        return False, "🏁 Yakunlangan turnirdan ishtirokchi chiqarib bo'lmaydi."
+
+    clean = (identifier or "").strip().lstrip("@").strip()
+    if not clean:
+        return False, "❌ Username yoki ID kiriting."
+
+    part: Optional[models.KingsTournamentParticipant] = None
+    if clean.isdigit():
+        num_val = int(clean)
+        part = (
+            await session.execute(
+                select(models.KingsTournamentParticipant).where(
+                    models.KingsTournamentParticipant.tournament_id == tournament_id,
+                    or_(
+                        models.KingsTournamentParticipant.telegram_id == num_val,
+                        models.KingsTournamentParticipant.user_id == num_val,
+                    ),
+                )
+            )
+        ).scalar_one_or_none()
+    else:
+        part = (
+            await session.execute(
+                select(models.KingsTournamentParticipant).where(
+                    models.KingsTournamentParticipant.tournament_id == tournament_id,
+                    models.KingsTournamentParticipant.username.ilike(clean),
+                )
+            )
+        ).scalar_one_or_none()
+        if not part:
+            # Foydalanuvchi Telegram username'ini keyinroq o'zgartirgan bo'lsa Users jadvalidan tekshirish
+            u_obj = (
+                await session.execute(select(models.User).where(models.User.username.ilike(clean)))
+            ).scalar_one_or_none()
+            if u_obj:
+                part = await get_participant(session, tournament_id, u_obj.id)
+
+    if not part:
+        return False, f"❌ Ishtirokchi turnirda topilmadi: `@{escape_md(clean)}`"
+
+    disp = escape_md(part.display_name)
+    uname = f" (@{escape_md(part.username)})" if part.username else ""
+
+    await session.execute(
+        delete(models.KingsTournamentSubmission).where(
+            models.KingsTournamentSubmission.participant_id == part.id
+        )
+    )
+    await session.execute(
+        delete(models.KingsTournamentDayProgress).where(
+            models.KingsTournamentDayProgress.participant_id == part.id
+        )
+    )
+    await session.delete(part)
+    await session.commit()
+    return True, f"✅ **{disp}**{uname} turnirdan chiqarildi!"
 
 
 async def start_tournament_day(

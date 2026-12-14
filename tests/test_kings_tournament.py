@@ -444,6 +444,39 @@ class TestKingsTournamentFullLifecycle(unittest.IsolatedAsyncioTestCase):
         context.bot.send_message.assert_not_called()
         msg_mock.reply_text.assert_not_called()
 
+    async def test_03_admin_batch_remove_and_add_participants(self):
+        async with self.SessionLocal() as session:
+            u1 = models.User(telegram_id=770001, username="navruzbeko421", full_name="Navruzbek")
+            u2 = models.User(telegram_id=770002, username="Irodaxondav", full_name="Irodaxon")
+            u3 = models.User(telegram_id=770003, username="munojatxonansor", full_name="Munojatxon")
+            u4 = models.User(telegram_id=770004, username="new_challenger", full_name="New Challenger")
+            session.add_all([u1, u2, u3, u4])
+            await session.flush()
+
+            _, _, t = await kt_svc.create_kings_tournament(
+                session, organizer_tg_id=1, organizer_name="Org", start_date_str="2026-12-14", max_participants=4
+            )
+            for u in (u1, u2, u3):
+                ok_r, _, _ = await kt_svc.register_participant(session, t.id, u)
+                self.assertTrue(ok_r)
+
+            # 1-kun boshlangandan keyin ham admin chiqarib o'rniga qo'sha olishi shart
+            _, _, t = await kt_svc.start_tournament_day(session, t.id, 1)
+            part1 = await kt_svc.get_participant(session, t.id, u1.id)
+            _, _, prog1 = await kt_svc.get_or_start_day_progress(session, t, part1)
+            q0 = json.loads(prog1.state_json)["questions"][0]
+            await kt_svc.submit_quiz_choice(session, t.id, u1.id, 1, 0, int(q0["ans"]))
+
+            for ident in ("@navruzbeko421", "@irodaxondav", "munojatxonansor"):
+                rm_ok, rm_msg = await kt_svc.admin_remove_participant(session, t.id, ident)
+                self.assertTrue(rm_ok, rm_msg)
+
+            counts = await kt_svc.get_participant_counts(session, t.id)
+            self.assertEqual(counts["total"], 0)
+
+            add_ok, add_msg, _ = await kt_svc.register_participant(session, t.id, u4, by_admin=True)
+            self.assertTrue(add_ok, add_msg)
+
 
 if __name__ == "__main__":
     unittest.main()
