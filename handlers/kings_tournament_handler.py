@@ -278,7 +278,7 @@ async def kt_titles_info_callback(update: Update, context: ContextTypes.DEFAULT_
         ti = KT_FINAL_TITLES[r]
         lines.append(
             f"• {ti['icon']} **{r}-o'rin — {ti['name']}** "
-            f"(+{ti['gold_reward']:,}🪙, +{ti['prestige_reward']} Prestige)"
+            f"(+{ti['gold_reward']:,}🪙, +{ti['prestige_reward']:,} Prestige)"
         )
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Turnir Paneliga Qaytish", callback_data="menu_kt")]])
     await _safe_send_or_edit(query, "\n".join(lines), kb)
