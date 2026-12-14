@@ -76,6 +76,38 @@ DEFAULT_TITLES: List[Dict[str, Any]] = [
         "rarity": "AFSONAVIY",
         "stat_bonus": None,
     },
+    {
+        "code": "kt_kings_champion",
+        "name": "KING'S CHAMPION",
+        "icon": "👑",
+        "description": "KING'S TOURNAMENT 7 kunlik intellektual chempionati g'olibi (1-o'rin)",
+        "rarity": "AFSONAVIY",
+        "stat_bonus": None,
+    },
+    {
+        "code": "kt_kings_hand",
+        "name": "KING'S HAND",
+        "icon": "✋",
+        "description": "KING'S TOURNAMENT Grand Final 2-o'rin sohibi",
+        "rarity": "AFSONAVIY",
+        "stat_bonus": None,
+    },
+    {
+        "code": "kt_master_of_whispers",
+        "name": "MASTER OF WHISPERS",
+        "icon": "🕷️",
+        "description": "KING'S TOURNAMENT Grand Final 3-o'rin sohibi",
+        "rarity": "NOYOB",
+        "stat_bonus": None,
+    },
+    {
+        "code": "kt_royal_finalist",
+        "name": "ROYAL FINALIST",
+        "icon": "🏅",
+        "description": "KING'S TOURNAMENT Grand Final 4-o'rin finalisti",
+        "rarity": "NOYOB",
+        "stat_bonus": None,
+    },
 ]
 
 

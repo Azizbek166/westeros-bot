@@ -238,10 +238,12 @@ async def on_startup(app: Application):
             BotCommand("support", "✍️ Adminlarga Murojaat"),
             BotCommand("bank", "🏦 Braavos Temir Banki"),
             BotCommand("rank", "🏆 Qirollik Reytingi"),
+            BotCommand("kt", "👑 King's Tournament (7 kunlik)"),
         ]
         group_commands = [
             BotCommand("profile", "👤 Lord profilini ko'rish (o'zingiz yoki reply qilib)"),
             BotCommand("rank", "🏆 Vesteros TOP Reytinglarini ko'rish"),
+            BotCommand("kt", "👑 King's Tournament paneli"),
         ]
         try:
             await app.bot.set_my_commands(private_commands, scope=BotCommandScopeAllPrivateChats())
@@ -405,6 +407,16 @@ async def campaign_unlock_notify_job(context: ContextTypes.DEFAULT_TYPE):
         logger.warning(f"campaign_unlock_notify_job xatosi: {e}")
 
 
+async def kt_scheduler_job(context: ContextTypes.DEFAULT_TYPE):
+    """Har 1 daqiqada King's Tournament 7 kunlik avto-jadvalini tekshiradi."""
+    try:
+        from services.kings_tournament_service import process_kings_tournament_schedule
+        async with AsyncSessionLocal() as session:
+            await process_kings_tournament_schedule(session, bot_app=context.application)
+    except Exception as e:
+        logger.warning(f"kt_scheduler_job xatosi: {e}")
+
+
 # ============================================================
 # ASOSIY ISHGA TUSHIRISH (MAIN)
 # ============================================================
@@ -455,6 +467,11 @@ async def main_async():
         campaign_unlock_notify_job,
         interval=60,
         first=20,
+    )
+    app.job_queue.run_repeating(
+        kt_scheduler_job,
+        interval=60,
+        first=25,
     )
     register_daily_events_jobs(app)
 

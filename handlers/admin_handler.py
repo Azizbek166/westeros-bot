@@ -131,6 +131,7 @@ async def show_admin_dashboard(target, is_message: bool):
             [InlineKeyboardButton("🌦️ Ob-havo Boshqaruvi", callback_data="admin_weather_menu")],
             [InlineKeyboardButton("🐪 Savdo Karvonlari Boshqaruvi", callback_data="admin_trade_menu")],
             [InlineKeyboardButton("🏇 Ritsarlar Turniri Boshqaruvi", callback_data="admin_tourney_menu")],
+            [InlineKeyboardButton("👑 King's Tournament (7 kunlik)", callback_data="kt_admin_menu")],
             [InlineKeyboardButton("🐉 Barcha Ajdarlar (Dragon Manager)", callback_data="admin_dragons_list:0")],
             [InlineKeyboardButton("❄️ Global Hodisalar & Tun Qiroli", callback_data="admin_events_menu")],
             [InlineKeyboardButton("🎁 Barchaga Ommaviy Sovg'a (+2000🪙)", callback_data="admin_mass_gift")],

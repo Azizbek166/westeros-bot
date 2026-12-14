@@ -72,6 +72,9 @@ def legacy_main_menu_keyboard(user_id: int = None) -> InlineKeyboardMarkup:
             InlineKeyboardButton("🏇 Turnir & Stavka", callback_data="menu_tourney"),
         ],
         [
+            InlineKeyboardButton("👑 King's Tournament", callback_data="menu_kt"),
+        ],
+        [
             InlineKeyboardButton("⚖️ Savdo Bozori", callback_data="menu_trade"),
             InlineKeyboardButton("🐪 Savdo Karvoni", callback_data="menu_caravan"),
         ],
@@ -119,6 +122,7 @@ def start_primary_keyboard(user_id: int = None) -> InlineKeyboardMarkup:
             InlineKeyboardButton("📢 Rasmiy Guruh & Kanal", callback_data="menu_community"),
         ],
         [
+            InlineKeyboardButton("👑 King's Tournament", callback_data="menu_kt"),
             InlineKeyboardButton("✍️ Qo'llab-quvvatlash", callback_data="menu_support"),
         ]
     ]

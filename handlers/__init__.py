@@ -36,6 +36,7 @@ from handlers.profile_extras_handler import register_profile_extras_handlers
 from handlers.naval_handler import register_naval_handlers
 from handlers.campaign_handler import register_campaign_handlers
 from handlers.title_handler import register_title_handlers
+from handlers.kings_tournament_handler import register_kings_tournament_handlers
 
 def register_all_handlers(app):
     """Barcha bot handlerlarini Application ga ro'yxatdan o'tkazish"""
@@ -77,6 +78,7 @@ def register_all_handlers(app):
     register_naval_handlers(app)
     register_campaign_handlers(app)
     register_title_handlers(app)
+    register_kings_tournament_handlers(app)
 
 
 

@@ -118,7 +118,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     full_name = update.effective_user.full_name
     username = update.effective_user.username
 
-    # Referal havolasidan kelgan bo'lsa (start=ref_<id>)
+    # Referal havolasidan kelgan bo'lsa (start=ref_<id>) yoki maxsus bo'lim (start=kt)
     if context.args and len(context.args) > 0:
         arg = str(context.args[0]).strip()
         if arg.startswith("ref_"):
@@ -126,6 +126,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 context.user_data["pending_referrer_tg_id"] = int(arg.replace("ref_", ""))
             except Exception:
                 pass
+        elif arg == "kt":
+            context.user_data["pending_start_target"] = "kt"
 
     # 1. Telegram username majburiyligi
     if not username:
@@ -259,6 +261,11 @@ async def proceed_start(update: Update, context: ContextTypes.DEFAULT_TYPE, user
                 )
             except Exception:
                 pass
+
+            if context.user_data.pop("pending_start_target", None) == "kt":
+                from handlers.kings_tournament_handler import kt_menu_command
+                await kt_menu_command(update, context)
+                return
 
             await send_message_safe(context, user_id, text, reply_markup=main_menu_keyboard(user_id), parse_mode="Markdown")
             return

@@ -38,6 +38,7 @@ INTERACTIVE_KEYS = [
     "admin_camp_cal_input",
     "admin_title_wizard",
     "awaiting_promo_code",
+    "kt_awaiting_input",
 ]
 
 BOTTOM_MENU_TEXTS = {

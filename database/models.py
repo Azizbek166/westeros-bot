@@ -1422,6 +1422,114 @@ class UserTitle(Base):
     )
 
 
+# ============================================================
+# 36. KING'S TOURNAMENT (7 KUNLIK INTELLEKTUAL CHEMPIONAT)
+# ============================================================
+class KingsTournament(Base):
+    __tablename__ = "kings_tournaments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(150), default="👑 KING'S TOURNAMENT")
+    status = Column(String(30), default="registration", index=True)  # registration, active, completed
+    start_date = Column(String(20), nullable=False)  # YYYY-MM-DD (Dushanba)
+    final_date = Column(String(20), nullable=False)  # YYYY-MM-DD (Yakshanba)
+    organizer_user_id = Column(BigInteger, nullable=True)
+    organizer_name = Column(String(120), default="Tashkilotchi")
+    max_participants = Column(Integer, default=40)
+    current_day = Column(Integer, default=0)  # 0=registration, 1..7=Mon..Sun
+    current_stage_status = Column(String(20), default="pending")  # pending, open, closed
+    auto_schedule = Column(Boolean, default=True)
+    daily_open_hour_uzt = Column(Integer, default=19)  # 19:00 UTC+5
+    daily_close_hour_uzt = Column(Integer, default=23)  # 23:00 UTC+5
+    stage_started_at = Column(DateTime, nullable=True)
+    stage_ends_at = Column(DateTime, nullable=True)
+    tiebreaker_active = Column(Boolean, default=False)
+    tiebreaker_question_json = Column(Text, default="{}")
+    settings_json = Column(Text, default="{}")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)
+
+    participants = relationship(
+        "KingsTournamentParticipant",
+        back_populates="tournament",
+        cascade="all, delete-orphan",
+    )
+
+
+class KingsTournamentParticipant(Base):
+    __tablename__ = "kings_tournament_participants"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("kings_tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    telegram_id = Column(BigInteger, nullable=False, index=True)
+    display_name = Column(String(150), default="")
+    username = Column(String(100), nullable=True)
+    status = Column(String(30), default="active", index=True)  # active, eliminated, finalist, champion
+    eliminated_day = Column(Integer, nullable=True)
+    total_rating_points = Column(Integer, default=0)
+    total_raw_score = Column(Integer, default=0)
+    total_time_seconds = Column(Float, default=0.0)
+    final_rank = Column(Integer, nullable=True)  # 1..4
+    awarded_title_code = Column(String(64), nullable=True)
+    joined_at = Column(DateTime, default=datetime.utcnow)
+
+    tournament = relationship("KingsTournament", back_populates="participants")
+    user = relationship("User")
+
+    __table_args__ = (
+        UniqueConstraint("tournament_id", "user_id", name="uq_kt_tournament_user"),
+    )
+
+
+class KingsTournamentDayProgress(Base):
+    __tablename__ = "kings_tournament_day_progress"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("kings_tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
+    participant_id = Column(Integer, ForeignKey("kings_tournament_participants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    day_number = Column(Integer, nullable=False, index=True)  # 1..7
+    stage_code = Column(String(40), nullable=False)
+    raw_score = Column(Integer, default=0)
+    correct_count = Column(Integer, default=0)
+    wrong_count = Column(Integer, default=0)
+    questions_answered = Column(Integer, default=0)
+    time_spent_seconds = Column(Float, default=0.0)
+    rating_points = Column(Integer, default=0)
+    daily_rank = Column(Integer, nullable=True)
+    advanced = Column(Boolean, default=False)
+    completed = Column(Boolean, default=False)
+    tiebreaker_score = Column(Integer, default=0)
+    tiebreaker_time = Column(Float, default=0.0)
+    state_json = Column(Text, default="{}")
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("tournament_id", "participant_id", "day_number", name="uq_kt_participant_day"),
+    )
+
+
+class KingsTournamentSubmission(Base):
+    __tablename__ = "kings_tournament_submissions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("kings_tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
+    participant_id = Column(Integer, ForeignKey("kings_tournament_participants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    day_number = Column(Integer, nullable=False, index=True)
+    round_number = Column(Integer, default=1)
+    question_index = Column(Integer, default=0)
+    answer_text = Column(Text, default="")
+    is_correct = Column(Boolean, default=False)
+    points_earned = Column(Integer, default=0)
+    response_time_seconds = Column(Float, default=0.0)
+    submitted_at = Column(DateTime, default=datetime.utcnow)
+
+
+
 
 
 
