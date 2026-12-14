@@ -255,7 +255,11 @@ async def caravan_routes_callback(update: Update, context: ContextTypes.DEFAULT_
         buttons.append([InlineKeyboardButton("🔄 Yangilash", callback_data="caravan_routes")])
         buttons.append([InlineKeyboardButton("🔙 Karvon menyusi", callback_data="menu_caravan")])
 
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+        try:
+            await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+        except Exception as err:
+            if "message is not modified" not in str(err).lower():
+                raise
 
 
 async def caravan_raid_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):

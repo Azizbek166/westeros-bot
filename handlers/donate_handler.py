@@ -961,7 +961,7 @@ async def donate_patrons_callback(update: Update, context: ContextTypes.DEFAULT_
         res = await session.execute(
             select(
                 models.DonationRequest.telegram_id,
-                func.sum(models.DonationRequest.amount_uzs).label("total_uzs"),
+                func.sum(models.DonationRequest.price_uzs).label("total_uzs"),
                 func.count(models.DonationRequest.id).label("cnt"),
             )
             .where(models.DonationRequest.status == "approved")

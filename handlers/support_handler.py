@@ -116,7 +116,7 @@ async def player_text_message_handler(update: Update, context: ContextTypes.DEFA
         return
 
     full_name = user.full_name or "Noma'lum"
-    username_str = f"@{user.username}" if user.username else "yo'q"
+    username_str = f"@{escape_md(user.username)}" if user.username else "yo'q"
     now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
 
     # 1. Barcha adminlarga darhol bildirishnoma jo'natish

@@ -4784,7 +4784,7 @@ async def admin_give_troops_text_handler(update: Update, context: ContextTypes.D
 
         if not target_user:
             await update.message.reply_text(
-                f"❌ `{target_ident}` nomli o'yinchi bazadan topilmadi! Qaytadan `@username son` kiriting (yoki `bekor` deb yozing).",
+                f"❌ `{escape_md(target_ident)}` nomli o'yinchi bazadan topilmadi! Qaytadan `@username son` kiriting (yoki `bekor` deb yozing).",
                 parse_mode="Markdown"
             )
             raise ApplicationHandlerStop
@@ -4816,7 +4816,7 @@ async def admin_give_troops_text_handler(update: Update, context: ContextTypes.D
         [InlineKeyboardButton("🔙 Admin Panel", callback_data="admin_panel")],
     ])
     await update.message.reply_text(
-        f"✅ *{t_name}* (@{t_uname}) hisobiga *+{amount:,} ta {unit_label}* muvaffaqiyatli qo'shildi!",
+        f"✅ *{escape_md(t_name)}* (@{escape_md(t_uname)}) hisobiga *+{amount:,} ta {unit_label}* muvaffaqiyatli qo'shildi!",
         parse_mode="Markdown",
         reply_markup=kb
     )

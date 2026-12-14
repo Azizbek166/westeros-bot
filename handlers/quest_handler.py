@@ -61,7 +61,15 @@ async def quest_main_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         buttons.append([InlineKeyboardButton(f"⚡ {q['title'][:25]} (Bajarish)", callback_data=f"qmain_do:{q['code']}")])
 
     buttons.append([InlineKeyboardButton("🔙 Questlarga Qaytish", callback_data="menu_quests")])
-    await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    try:
+        await query.edit_message_text(text[:3950], parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    except Exception as err:
+        if "message is not modified" in str(err).lower():
+            return
+        try:
+            await query.edit_message_text(text.replace("**", "").replace("_", "")[:3950], reply_markup=InlineKeyboardMarkup(buttons))
+        except Exception:
+            pass
 
 
 async def quest_main_do_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -77,12 +85,18 @@ async def quest_main_do_callback(update: Update, context: ContextTypes.DEFAULT_T
 
         await crud.check_and_reset_daily_limits(session, user)
         if user.daily_story_quest_count >= 3:
-            await query.answer("❌ Bugungi 3 ta ssenariy/qahramon topshirig'i limitingiz tugagan! Ertaga yangi vazifalar ochiladi.", show_alert=True)
+            try:
+                await query.answer("❌ Bugungi 3 ta ssenariy/qahramon topshirig'i limitingiz tugagan! Ertaga yangi vazifalar ochiladi.", show_alert=True)
+            except Exception:
+                pass
             return
 
         target_quest = next((q for q in MAIN_QUESTS if q["code"] == code), None)
         if not target_quest:
-            await query.answer("❌ Topshiriq topilmadi!", show_alert=True)
+            try:
+                await query.answer("❌ Topshiriq topilmadi!", show_alert=True)
+            except Exception:
+                pass
             return
 
         user.daily_story_quest_count += 1
@@ -99,11 +113,25 @@ async def quest_main_do_callback(update: Update, context: ContextTypes.DEFAULT_T
 
         await session.commit()
 
-        extra = f"\n{lvl_msg}" if lvl_up else ""
-        await query.answer(
-            f"✅ {target_quest['title']} muvaffaqiyatli yakunlandi!\n+{target_quest['reward_gold']}🪙, +{target_quest['reward_xp']} XP ({user.daily_story_quest_count}/3){extra}",
-            show_alert=True
+        short_alert = (
+            f"✅ {target_quest['title']} yakunlandi! "
+            f"+{target_quest['reward_gold']}🪙, +{target_quest['reward_xp']} XP ({user.daily_story_quest_count}/3)"
         )
+        if lvl_up:
+            clean_lvl = (lvl_msg or "").replace("**", "").replace("*", "").strip()
+            combined = f"{short_alert}\n{clean_lvl}"
+            alert_txt = combined if len(combined) <= 195 else short_alert[:195]
+        else:
+            alert_txt = short_alert[:195]
+        try:
+            await query.answer(alert_txt, show_alert=True)
+        except Exception:
+            pass
+        if lvl_up and lvl_msg and len(f"{short_alert}\n{lvl_msg}") > 195 and query.message:
+            try:
+                await query.message.reply_text(lvl_msg, parse_mode="Markdown")
+            except Exception:
+                pass
 
     await quest_main_callback(update, context)
 

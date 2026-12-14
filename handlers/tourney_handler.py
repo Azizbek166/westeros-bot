@@ -19,27 +19,33 @@ def is_admin(user_id: int) -> bool:
 
 
 async def _safe_edit_or_reply(query, update, text: str, reply_markup: InlineKeyboardMarkup = None, parse_mode: str = "Markdown"):
-    """Xabarni xavfsiz tahrirlash yoki yuborish (photo xabarlar va parse xatolariga chidamli)"""
+    """Xabarni xavfsiz tahrirlash yoki yuborish (photo/video xabarlar, uzunlik va parse xatolariga chidamli)"""
+    safe_text = text[:3950] if len(text) > 3950 else text
     if query:
         msg = query.message
-        if getattr(msg, "photo", None):
+        if not getattr(msg, "text", None) or getattr(msg, "photo", None) or getattr(msg, "video", None) or getattr(msg, "animation", None):
             try:
                 await msg.delete()
             except Exception:
                 pass
-            return await msg.chat.send_message(text, reply_markup=reply_markup, parse_mode=parse_mode)
+            return await msg.chat.send_message(safe_text, reply_markup=reply_markup, parse_mode=parse_mode)
         try:
-            return await query.edit_message_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
-        except Exception:
+            return await query.edit_message_text(safe_text, reply_markup=reply_markup, parse_mode=parse_mode)
+        except Exception as err:
+            if "message is not modified" in str(err).lower():
+                return msg
+            clean = safe_text.replace("**", "").replace("*", "").replace("`", "")
             try:
-                return await query.edit_message_text(text, reply_markup=reply_markup)
-            except Exception:
-                return await msg.reply_text(text, reply_markup=reply_markup)
+                return await query.edit_message_text(clean, reply_markup=reply_markup)
+            except Exception as err2:
+                if "message is not modified" in str(err2).lower():
+                    return msg
+                return await msg.reply_text(clean, reply_markup=reply_markup)
     elif update and update.effective_message:
         try:
-            return await update.effective_message.reply_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+            return await update.effective_message.reply_text(safe_text, reply_markup=reply_markup, parse_mode=parse_mode)
         except Exception:
-            return await update.effective_message.reply_text(text, reply_markup=reply_markup)
+            return await update.effective_message.reply_text(safe_text.replace("**", "").replace("*", "").replace("`", ""), reply_markup=reply_markup)
 
 
 async def tourney_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -132,9 +138,11 @@ async def tourney_menu_callback(update: Update, context: ContextTypes.DEFAULT_TY
         parts_list = ""
         if parts:
             parts_list = "\n🤺 **Ishtirokchi Ritsarlar:**\n"
-            for idx, p in enumerate(parts, 1):
+            for idx, p in enumerate(parts[:25], 1):
                 clean_name = escape_md(str(p.fighter_name))
                 parts_list += f"{idx}. **{clean_name}** — ⚡ {p.fighter_power} jang quvvati\n"
+            if n_parts > 25:
+                parts_list += f"_...va yana {n_parts - 25} nafar ritsar._\n"
         else:
             parts_list = "\n_Hozircha jang maydoniga ritsarlar tushmagan._\n"
 

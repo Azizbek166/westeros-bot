@@ -138,7 +138,11 @@ async def duel_champ_pick_callback(update: Update, context: ContextTypes.DEFAULT
         f"⚔️ **RAQIBNI TANLANG ({bet_str})**\n\n"
         f"Arenada shon-sharaf qozonish uchun kimga qarshi jangga kirasiz?"
     )
-    await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    try:
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    except Exception as err:
+        if "message is not modified" not in str(err).lower():
+            raise
 
 
 async def duel_foe_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -160,10 +164,14 @@ async def duel_foe_pick_callback(update: Update, context: ContextTypes.DEFAULT_T
 
     text = (
         f"⚔️ **TAKTIKANGIZNI TANLANG!**\n\n"
-        f"Raqib: **{foe_name}** | Garov: **{bet_str}**\n\n"
+        f"Raqib: **{escape_md(foe_name)}** | Garov: **{bet_str}**\n\n"
         f"Qanday jang taktikasini qo'llaysiz?"
     )
-    await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    try:
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+    except Exception as err:
+        if "message is not modified" not in str(err).lower():
+            raise
 
 
 async def duel_execute_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):

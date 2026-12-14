@@ -679,7 +679,7 @@ async def handle_custom_name_input(update: Update, context: ContextTypes.DEFAULT
             context.application,
             f"👑 *YANGI SULOLA VA QAL'A BARPO ETILDI!*\n\n"
             f"👤 Lord: *{escape_md(raw_name)}*\n"
-            f"🆔 Telegram: `{user_id}` (@{username or 'yoq'})\n"
+            f"🆔 Telegram: `{user_id}` (@{escape_md(username) if username else 'yoq'})\n"
             f"🏰 Xonadon: *{h_emoji} {escape_md(h_name)}*\n"
             f"📍 Mintaqa: *{h_reg}*\n"
             f"🏯 Ilk Qal'a: *{escape_md(c_name)}*\n"
@@ -868,7 +868,7 @@ async def handle_custom_name_input(update: Update, context: ContextTypes.DEFAULT
         context.application,
         f"🆕 *YANGI O'YINCHI RO'YXATDAN O'TDI!*\n\n"
         f"👤 Qahramon: *{escape_md(raw_name)}*\n"
-        f"🆔 Telegram: `{user_id}` (@{username or 'yoq'})\n"
+        f"🆔 Telegram: `{user_id}` (@{escape_md(username) if username else 'yoq'})\n"
         f"🏰 Xonadon: *{house_info['emoji']} {house_info['name']}*\n"
         f"🎖️ Lavozim: *{user.rank.title()}*\n"
         f"👥 A'zolar soni: *1/1 (Yagona Lord)*"
@@ -923,16 +923,58 @@ async def hero_selected_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.answer("Iltimos, o'z qahramoningiz nomini chatga yozib yuboring.", show_alert=True)
 
 
+async def _safe_menu_send_or_edit(query, text: str, reply_markup):
+    """Media (photo/video/GIF/audio/document) yoki matn xabarlarda menyuni xavfsiz ochish/tahrirlash."""
+    msg = getattr(query, "message", None)
+    if not msg:
+        return
+    is_media = bool(
+        not getattr(msg, "text", None)
+        or getattr(msg, "photo", None)
+        or getattr(msg, "video", None)
+        or getattr(msg, "animation", None)
+        or getattr(msg, "document", None)
+        or getattr(msg, "audio", None)
+        or getattr(msg, "sticker", None)
+    )
+    if is_media:
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+        await msg.chat.send_message(text, parse_mode="Markdown", reply_markup=reply_markup)
+        return
+    try:
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+    except Exception as err:
+        if "message is not modified" in str(err).lower():
+            return
+        if "there is no text in the message to edit" in str(err).lower():
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+            await msg.chat.send_message(text, parse_mode="Markdown", reply_markup=reply_markup)
+            return
+        try:
+            await query.edit_message_text(text.replace("**", "").replace("*", "").replace("`", ""), reply_markup=reply_markup)
+        except Exception:
+            pass
+
+
 async def main_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Asosiy menyuga qaytish"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
 
     user_id = query.from_user.id
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_with_relations(session, user_id)
         if not user:
-            await query.edit_message_text("Iltimos, avval /start ni bosing.")
+            await _safe_menu_send_or_edit(query, "Iltimos, avval /start ni bosing.", None)
             return
 
         hero_name = user.characters[0].name if user.characters else "Lord"
@@ -962,17 +1004,16 @@ async def main_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 f"🛡️ Armiya: **{army_count:,}** askar\n\n"
                 f"Kerakli bo'limni tanlang:"
             )
-        if query.message.photo:
-            await query.message.delete()
-            await query.message.chat.send_message(text, parse_mode="Markdown", reply_markup=main_menu_keyboard(user_id))
-        else:
-            await query.edit_message_text(text, parse_mode="Markdown", reply_markup=main_menu_keyboard(user_id))
+        await _safe_menu_send_or_edit(query, text, main_menu_keyboard(user_id))
 
 
 async def bot_fallback_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Foydalanuvchi Bot Menyusi (Fallback) tugmasini bosganda to'liq 20+ klassik inline menyuni ochish"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
 
     user_id = query.from_user.id
     async with AsyncSessionLocal() as session:
@@ -986,23 +1027,22 @@ async def bot_fallback_menu_callback(update: Update, context: ContextTypes.DEFAU
         f"Matnli klassik bot menyusi to'liq xizmatingizda. Har bir bo'lim va buyruq to'liq ishlaydi.\n"
         f"Xohlagan paytingizda yuqoridagi **« 🔙 Mini App'ga Qaytish»** tugmasi orqali qaytishingiz mumkin:"
     )
-    if query.message.photo:
-        await query.message.delete()
-        await query.message.chat.send_message(text, parse_mode="Markdown", reply_markup=bot_fallback_keyboard(user_id))
-    else:
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=bot_fallback_keyboard(user_id))
+    await _safe_menu_send_or_edit(query, text, bot_fallback_keyboard(user_id))
 
 
 async def miniapp_primary_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Foydalanuvchi Bot Menyusidan 'Mini App'ga Qaytish' tugmasini bosganda"""
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
 
     user_id = query.from_user.id
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_with_relations(session, user_id)
         if not user:
-            await query.edit_message_text("Iltimos, avval /start ni bosing.")
+            await _safe_menu_send_or_edit(query, "Iltimos, avval /start ni bosing.", None)
             return
 
         hero_name = user.characters[0].name if user.characters else "Lord"
@@ -1024,11 +1064,7 @@ async def miniapp_primary_callback(update: Update, context: ContextTypes.DEFAULT
             f"📱 Vesteros taxti uchun kurash endi to'liq Telegram Mini App'da!\n"
             f"Grafik boshqaruv, animatsiyalar va real-vaqt harakatlari uchun quyidagi tugmani bosing:"
         )
-        if query.message.photo:
-            await query.message.delete()
-            await query.message.chat.send_message(text, parse_mode="Markdown", reply_markup=start_primary_keyboard(user_id))
-        else:
-            await query.edit_message_text(text, parse_mode="Markdown", reply_markup=start_primary_keyboard(user_id))
+        await _safe_menu_send_or_edit(query, text, start_primary_keyboard(user_id))
 
 
 async def refresh_primary_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):

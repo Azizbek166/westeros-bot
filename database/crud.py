@@ -9859,7 +9859,12 @@ async def get_or_create_daily_dragon_tourney(
         )
         session.add(tourney)
         await session.commit()
-        await session.refresh(tourney)
+        res_reload = await session.execute(
+            select(models.DailyDragonTournament)
+            .options(selectinload(models.DailyDragonTournament.participants))
+            .where(models.DailyDragonTournament.id == tourney.id)
+        )
+        tourney = res_reload.scalars().first() or tourney
 
     return tourney
 

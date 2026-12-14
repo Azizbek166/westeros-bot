@@ -673,11 +673,19 @@ async def dragon_tourney_menu_callback(update: Update, context: ContextTypes.DEF
             return
 
         tourney = await crud.get_or_create_daily_dragon_tourney(session, today_str)
-        part_count = len(tourney.participants or [])
+        from sqlalchemy import select as sa_select
+        participants = (
+            await session.execute(
+                sa_select(models.DailyDragonTournamentParticipant).where(
+                    models.DailyDragonTournamentParticipant.tournament_id == tourney.id
+                )
+            )
+        ).scalars().all()
+        part_count = len(participants)
 
         # Foydalanuvchining bugungi qatnashuvi
         my_part = None
-        for p in (tourney.participants or []):
+        for p in participants:
             if p.user_id == user_db.id:
                 my_part = p
                 break

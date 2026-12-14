@@ -31,9 +31,9 @@ async def show_season_menu(target, user_id: int, is_message: bool = False, is_gr
         king_name = "Noma'lum Hukmdor"
         if champion_user:
             hero_name = champion_user.characters[0].name if getattr(champion_user, "characters", None) and len(champion_user.characters) > 0 else champion_user.full_name
-            uname = f" (@{champion_user.username})" if getattr(champion_user, "username", None) else ""
-            t_title = f" «{champion_user.title}»" if getattr(champion_user, "title", None) else ""
-            king_name = f"{hero_name}{uname}{t_title}"
+            uname = f" (@{escape_md(champion_user.username)})" if getattr(champion_user, "username", None) else ""
+            t_title = f" «{escape_md(champion_user.title)}»" if getattr(champion_user, "title", None) else ""
+            king_name = f"{escape_md(hero_name)}{uname}{t_title}"
 
         winner_house_name = f"{winner_house.emoji} {winner_house.name}" if winner_house else "Mustaqil Lord"
 
@@ -51,7 +51,7 @@ async def show_season_menu(target, user_id: int, is_message: bool = False, is_gr
             f"🌟 **{season.season_number}-MAVSUM: TEMIR TAXT UCHUN JANG**\n\n"
             f"⏱️ **Mavsum tugashiga:** **{rem_days} kun {rem_hours} soat {rem_mins} daqiqa** qoldi\n\n"
             f"👑 **Temir Taxt Sohibi (G'olib Nomzod):**\n"
-            f"• Hukmdor: **{escape_md(king_name)}**\n"
+            f"• Hukmdor: **{king_name}**\n"
             f"• Xonadon: **{escape_md(winner_house_name)}**\n"
             f"• Holat: {status_text}\n\n"
             f"⚔️ **Mavsum Nufuz Yetakchisi:** **{escape_md(top_user_name)}** ({top_user_pres:,} 🏆)\n\n"
@@ -80,9 +80,20 @@ async def show_season_menu(target, user_id: int, is_message: bool = False, is_gr
 
         reply_markup = InlineKeyboardMarkup(buttons)
         if hasattr(target, "edit_message_text") and not is_message:
-            await target.edit_message_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            try:
+                await target.edit_message_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            except Exception as e:
+                if "message is not modified" in str(e).lower():
+                    return
+                try:
+                    await target.edit_message_text(text.replace("**", "").replace("*", "").replace("`", ""), reply_markup=reply_markup)
+                except Exception:
+                    pass
         else:
-            await target.reply_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            try:
+                await target.reply_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            except Exception:
+                await target.reply_text(text.replace("**", "").replace("*", "").replace("`", ""), reply_markup=reply_markup)
 
 
 async def show_hall_of_fame_menu(target, user_id: int):
@@ -94,11 +105,13 @@ async def show_hall_of_fame_menu(target, user_id: int):
         if fame_entries:
             for entry in fame_entries:
                 date_str = entry.concluded_at.strftime("%d.%m.%Y") if entry.concluded_at else ""
-                winner_person = entry.king_name or entry.top_warrior_name or "Noma'lum"
+                winner_person = escape_md(entry.king_name or entry.top_warrior_name or "Noma'lum")
+                w_house = escape_md(entry.winner_house_name or "Mustaqil")
+                top_w = escape_md(entry.top_warrior_name or "Noma'lum")
                 fame_text += (
                     f"🏆 **{entry.season_number}-MAVSUM CHEMPIONI:**\n"
-                    f"👑 **G'olib Qirol:** **{winner_person}** ({entry.winner_house_name} xonadoni)\n"
-                    f"⚔️ **Bosh Botir:** {entry.top_warrior_name} ({entry.top_warrior_prestige:,}🎖️)\n"
+                    f"👑 **G'olib Qirol:** **{winner_person}** ({w_house} xonadoni)\n"
+                    f"⚔️ **Bosh Botir:** {top_w} ({entry.top_warrior_prestige:,}🎖️)\n"
                     f"📅 _Tarixiy sana: {date_str}_\n"
                     f"{'—'*25}\n"
                 )
@@ -121,9 +134,20 @@ async def show_hall_of_fame_menu(target, user_id: int):
 
         reply_markup = InlineKeyboardMarkup(buttons)
         if hasattr(target, "edit_message_text"):
-            await target.edit_message_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            try:
+                await target.edit_message_text(text[:3950], parse_mode="Markdown", reply_markup=reply_markup)
+            except Exception as e:
+                if "message is not modified" in str(e).lower():
+                    return
+                try:
+                    await target.edit_message_text(text.replace("**", "").replace("*", "").replace("`", "")[:3950], reply_markup=reply_markup)
+                except Exception:
+                    pass
         else:
-            await target.reply_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+            try:
+                await target.reply_text(text[:3950], parse_mode="Markdown", reply_markup=reply_markup)
+            except Exception:
+                await target.reply_text(text.replace("**", "").replace("*", "").replace("`", "")[:3950], reply_markup=reply_markup)
 
 
 async def season_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

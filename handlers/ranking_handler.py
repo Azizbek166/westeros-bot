@@ -27,10 +27,10 @@ def get_user_display_name(u: models.User) -> str:
                 hero_name = chars[0].name
     except Exception:
         pass
-    uname = f" (@{u.username})" if getattr(u, "username", None) else ""
+    uname = f" (@{escape_md(u.username)})" if getattr(u, "username", None) else ""
     if getattr(u, "active_title_id", None) and getattr(u, "title", None):
-        return f"[{u.title}] {hero_name}{uname}"
-    return f"{hero_name}{uname}"
+        return f"[{escape_md(u.title)}] {escape_md(hero_name)}{uname}"
+    return f"{escape_md(hero_name)}{uname}"
 
 
 async def format_prestige_text(session, period: str = "all") -> str:

@@ -3,6 +3,33 @@ import random
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+
+async def _safe_dragon_answer(query, msg: str, show_alert: bool = True):
+    """Telegram answerCallbackQuery 200-belgi cheklovidan oshib ketmasligi uchun xavfsiz ogohlantirish."""
+    if not query:
+        return
+    clean_msg = (msg or "").replace("**", "").replace("*", "").replace("`", "").strip()
+    if len(clean_msg) <= 195:
+        try:
+            await query.answer(clean_msg, show_alert=show_alert)
+        except Exception:
+            pass
+        return
+    # 200 belgidan uzun xabarlarda avval qisqa ogohlantirish, so'ng to'liq matnni chatga chiqaramiz
+    first_line = clean_msg.splitlines()[0][:190]
+    try:
+        await query.answer(first_line, show_alert=False)
+    except Exception:
+        pass
+    if getattr(query, "message", None):
+        try:
+            await query.message.reply_text(msg[:3900], parse_mode="Markdown")
+        except Exception:
+            try:
+                await query.message.reply_text(clean_msg[:3900])
+            except Exception:
+                pass
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CommandHandler, CallbackQueryHandler, ContextTypes
 from database import AsyncSessionLocal, crud, models
@@ -173,14 +200,20 @@ async def show_dragon_hub(target, user_id: int, is_message: bool):
         buttons.append([InlineKeyboardButton("🔥 Ajdarlar Dueli va Turniri", callback_data="dragon_duel_menu")])
         buttons.append([InlineKeyboardButton("🔙 Asosiy Menyu", callback_data="menu_main")])
 
+        safe_text = text[:3950] if len(text) > 3950 else text
         try:
             if is_message:
-                await target.message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+                await target.message.reply_text(safe_text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
             else:
-                await target.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
-        except Exception:
+                await target.edit_message_text(safe_text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        except Exception as err:
+            if "message is not modified" in str(err).lower():
+                return
             if hasattr(target, "message") and target.message:
-                await target.message.reply_text(text.replace("*", ""), reply_markup=InlineKeyboardMarkup(buttons))
+                try:
+                    await target.message.reply_text(safe_text.replace("*", ""), reply_markup=InlineKeyboardMarkup(buttons))
+                except Exception:
+                    pass
 
 
 async def dragon_claim_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -198,7 +231,7 @@ async def dragon_claim_callback(update: Update, context: ContextTypes.DEFAULT_TY
             return
         ok, msg, dragon = await crud.claim_dragon_egg(session, user.id, name, grade)
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     if ok:
         await show_dragon_hub(query, user_id, is_message=False)
 
@@ -224,7 +257,7 @@ async def dragon_hatch_callback(update: Update, context: ContextTypes.DEFAULT_TY
             except Exception:
                 pass
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     await show_dragon_hub(query, user_id, is_message=False)
 
 
@@ -250,7 +283,7 @@ async def dragon_feed_callback(update: Update, context: ContextTypes.DEFAULT_TYP
             except Exception as m_err:
                 logger.warning(f"Mission track_event (dragon_feed) xatosi: {m_err}")
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     await show_dragon_hub(query, user_id, is_message=False)
 
 
@@ -276,7 +309,7 @@ async def dragon_train_callback(update: Update, context: ContextTypes.DEFAULT_TY
             except Exception as m_err:
                 logger.warning(f"Mission track_event (dragon_train) xatosi: {m_err}")
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     await show_dragon_hub(query, user_id, is_message=False)
 
 
@@ -292,7 +325,7 @@ async def dragon_lay_egg_callback(update: Update, context: ContextTypes.DEFAULT_
             return
         ok, msg = await crud.dragon_lay_egg(session, user.id, dragon_id)
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     await show_dragon_hub(query, user_id, is_message=False)
 
 
@@ -359,13 +392,13 @@ async def dragon_buy_art_callback(update: Update, context: ContextTypes.DEFAULT_
             return
         ok, msg = await crud.equip_dragon_artifact(session, user.id, dragon_id, art_code)
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     await show_dragon_art_shop(query, user_id, dragon_id)
 
 
 async def dragon_art_already_equipped_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer("✅ Ushbu artefakt allaqachon bu ajdarga taqilgan!", show_alert=True)
+    await _safe_dragon_answer(query, "✅ Ushbu artefakt allaqachon bu ajdarga taqilgan!", show_alert=True)
 
 
 async def dragon_unequip_art_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -378,11 +411,11 @@ async def dragon_unequip_art_callback(update: Update, context: ContextTypes.DEFA
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_with_relations(session, user_id)
         if not user:
-            await query.answer("Foydalanuvchi topilmadi.", show_alert=True)
+            await _safe_dragon_answer(query, "Foydalanuvchi topilmadi.", show_alert=True)
             return
         ok, msg = await crud.unequip_dragon_artifact(session, user.id, dragon_id)
 
-    await query.answer(msg, show_alert=True)
+    await _safe_dragon_answer(query, msg, show_alert=True)
     await show_dragon_art_shop(query, user_id, dragon_id)
 
 
