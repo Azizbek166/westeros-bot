@@ -13,7 +13,9 @@ from telegram import (
     BotCommandScopeAllGroupChats,
     MenuButtonCommands,
 )
+from telegram.error import BadRequest, NetworkError, TimedOut
 from telegram.ext import Application, ContextTypes, TypeHandler, ApplicationHandlerStop
+from telegram.request import HTTPXRequest
 from config import BOT_TOKEN, ADMIN_IDS, OWNER_ID, escape_md
 from core.notifier import notify_owner, notify_admins
 from database import init_db, AsyncSessionLocal
@@ -350,6 +352,24 @@ async def command_audit_callback(update: Update, context: ContextTypes.DEFAULT_T
 
 async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Barcha kutilmagan bot xatolarini to'liq traceback bilan logger ga yozish va ERROR_CHAT_ID ga yuborish"""
+    err = context.error
+    err_msg_raw = str(err) if err else ""
+    err_low = err_msg_raw.lower()
+
+    # Eskirgan tugma bosish / o'zgarmagan xabar xatolarini jim o'tkazib yuborish
+    if isinstance(err, BadRequest) and (
+        "query is too old" in err_low
+        or "message is not modified" in err_low
+        or "message to edit not found" in err_low
+    ):
+        logger.debug(f"Stale Telegram callback/edit ignored: {err_msg_raw}")
+        return
+
+    # Polling paytidagi vaqtinchalik tarmoq uzilishlarini ERROR_CHAT_ID ga spam qilmaslik
+    if isinstance(err, (NetworkError, TimedOut)) and update is None:
+        logger.warning(f"Vaqtinchalik Telegram polling tarmoq xatoligi: {err_msg_raw}")
+        return
+
     logger.error("⚠️ Telegram botda xatolik yuz berdi:", exc_info=context.error)
 
     try:
@@ -426,11 +446,28 @@ async def main_async():
         print("❌ XATOLIK: BOT_TOKEN topilmadi! config.py yoki .env faylini tekshiring.")
         return
 
-    # 1. Telegram Bot Application
+    # 1. Telegram Bot Application (40+ parallel o'yinchilar uchun kengaytirilgan pool va timeout)
+    api_request = HTTPXRequest(
+        connection_pool_size=512,
+        connect_timeout=15.0,
+        read_timeout=20.0,
+        write_timeout=20.0,
+        pool_timeout=15.0,
+    )
+    polling_request = HTTPXRequest(
+        connection_pool_size=16,
+        connect_timeout=15.0,
+        read_timeout=35.0,
+        write_timeout=20.0,
+        pool_timeout=15.0,
+    )
     app = (
         Application
         .builder()
         .token(BOT_TOKEN)
+        .request(api_request)
+        .get_updates_request(polling_request)
+        .concurrent_updates(64)
         .post_init(on_startup)
         .build()
     )

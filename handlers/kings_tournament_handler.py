@@ -41,33 +41,59 @@ from services import kings_tournament_service as kt_svc
 logger = logging.getLogger(__name__)
 
 
-async def _safe_send_or_edit(target, text: str, reply_markup=None, parse_mode: str = "Markdown"):
-    if hasattr(target, "edit_message_text"):
-        try:
-            await target.edit_message_text(text, parse_mode=parse_mode, reply_markup=reply_markup)
-            return
-        except Exception:
-            try:
-                await target.edit_message_text(
-                    text.replace("**", "").replace("*", "").replace("`", ""),
-                    reply_markup=reply_markup,
-                )
-                return
-            except Exception:
-                if getattr(target, "message", None):
-                    await target.message.reply_text(
-                        text.replace("**", "").replace("*", "").replace("`", ""),
-                        reply_markup=reply_markup,
-                    )
-                return
-    msg_obj = getattr(target, "effective_message", None) or target
+async def _safe_answer(query, text: Optional[str] = None, show_alert: bool = False):
+    """CallbackQuery.answer ni xavfsiz chaqirish (NetworkError / eskirgan tugma xatolarida jarayonni to'xtatmaydi)."""
+    if not query:
+        return
     try:
-        await msg_obj.reply_text(text, parse_mode=parse_mode, reply_markup=reply_markup)
+        if text is not None:
+            await _safe_answer(query, text, show_alert=show_alert)
+        else:
+            await _safe_answer(query)
     except Exception:
-        await msg_obj.reply_text(
-            text.replace("**", "").replace("*", "").replace("`", ""),
-            reply_markup=reply_markup,
-        )
+        pass
+
+
+async def _safe_send_or_edit(target, text: str, reply_markup=None, parse_mode: str = "Markdown"):
+    clean_text = text.replace("**", "").replace("*", "").replace("`", "")
+    if hasattr(target, "edit_message_text"):
+        for attempt in range(2):
+            try:
+                await target.edit_message_text(text, parse_mode=parse_mode, reply_markup=reply_markup)
+                return
+            except Exception as err:
+                if "message is not modified" in str(err).lower():
+                    return
+                if attempt == 0 and any(k in str(err).lower() for k in ("connect", "timeout", "network")):
+                    await asyncio.sleep(0.35)
+                    continue
+                try:
+                    await target.edit_message_text(clean_text, reply_markup=reply_markup)
+                    return
+                except Exception as err2:
+                    if "message is not modified" in str(err2).lower():
+                        return
+                    if getattr(target, "message", None):
+                        try:
+                            await target.message.reply_text(clean_text, reply_markup=reply_markup)
+                        except Exception:
+                            pass
+                    return
+        return
+    msg_obj = getattr(target, "effective_message", None) or target
+    for attempt in range(2):
+        try:
+            await msg_obj.reply_text(text, parse_mode=parse_mode, reply_markup=reply_markup)
+            return
+        except Exception as err:
+            if attempt == 0 and any(k in str(err).lower() for k in ("connect", "timeout", "network")):
+                await asyncio.sleep(0.35)
+                continue
+            try:
+                await msg_obj.reply_text(clean_text, reply_markup=reply_markup)
+            except Exception:
+                pass
+            return
 
 
 def _find_pool_item(pool: List[Dict[str, Any]], item_id: str) -> Optional[Dict[str, Any]]:
@@ -232,7 +258,7 @@ async def kt_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query:
         try:
-            await query.answer()
+            await _safe_answer(query)
         except Exception:
             pass
     await _render_kt_hub(query, update.effective_user, context)
@@ -241,7 +267,7 @@ async def kt_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def kt_rules_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query:
-        await query.answer()
+        await _safe_answer(query)
     lines = [
         "📅 **KING'S TOURNAMENT — 7 KUNLIK JADVAL VA QOIDALAR**\n",
         "40 nafar ishtirokchi • Dushanbadan Yakshanbagacha • 1 Chempion\n",
@@ -264,7 +290,7 @@ async def kt_rules_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def kt_titles_info_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query:
-        await query.answer()
+        await _safe_answer(query)
     lines = [
         "🏆 **BALL TIZIMI VA CHEMPIONAT UNVONLARI**\n",
         "📊 **Kunlik reyting ballari:**",
@@ -301,10 +327,10 @@ async def kt_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_by_telegram_id(session, update.effective_user.id)
         if not user:
-            await query.answer("❌ Avval /start bosing.", show_alert=True)
+            await _safe_answer(query, "❌ Avval /start bosing.", show_alert=True)
             return
         ok, msg, _ = await kt_svc.register_participant(session, t_id, user)
-    await query.answer(msg.replace("**", "")[:190], show_alert=True)
+    await _safe_answer(query, msg.replace("**", "")[:190], show_alert=True)
     await _render_kt_hub(query, update.effective_user, context)
 
 
@@ -314,16 +340,16 @@ async def kt_leave_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_by_telegram_id(session, update.effective_user.id)
         if not user:
-            await query.answer("❌ Avval /start bosing.", show_alert=True)
+            await _safe_answer(query, "❌ Avval /start bosing.", show_alert=True)
             return
         ok, msg = await kt_svc.unregister_participant(session, t_id, user.id)
-    await query.answer(msg[:190], show_alert=True)
+    await _safe_answer(query, msg[:190], show_alert=True)
     await _render_kt_hub(query, update.effective_user, context)
 
 
 async def kt_participants_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
     parts = query.data.split(":")
     t_id = int(parts[1])
     page = int(parts[2]) if len(parts) > 2 else 0
@@ -364,7 +390,7 @@ async def kt_participants_callback(update: Update, context: ContextTypes.DEFAULT
 
 async def kt_leaderboard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
     parts = query.data.split(":")
     t_id = int(parts[1])
     day_filter = int(parts[2]) if len(parts) > 2 else 0
@@ -647,7 +673,7 @@ async def _render_active_trial(
 
 async def kt_play_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
     parts = query.data.split(":")
     t_id = int(parts[1])
     async with AsyncSessionLocal() as session:
@@ -676,12 +702,12 @@ async def kt_ans_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = await crud.get_user_by_telegram_id(session, update.effective_user.id)
         t = await session.get(models.KingsTournament, t_id)
         if not user or not t:
-            await query.answer("❌ Xatolik.", show_alert=True)
+            await _safe_answer(query, "❌ Xatolik.", show_alert=True)
             return
         ok, msg, prog = await kt_svc.submit_quiz_choice(session, t_id, user.id, day_num, q_idx, choice_idx)
         part = await kt_svc.get_participant(session, t_id, user.id)
     try:
-        await query.answer(msg.replace("**", "").replace("*", "")[:180])
+        await _safe_answer(query, msg.replace("**", "").replace("*", "")[:180])
     except Exception:
         pass
     if ok and prog and part:
@@ -699,7 +725,7 @@ async def kt_clue_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         ok, msg, prog = await kt_svc.reveal_next_clue(session, t_id, user.id, day_num)
         part = await kt_svc.get_participant(session, t_id, user.id)
-    await query.answer(msg[:180], show_alert=not ok)
+    await _safe_answer(query, msg[:180], show_alert=not ok)
     if prog and part:
         await _render_active_trial(query, context, t, part, prog, banner_msg=msg if ok else "")
 
@@ -714,7 +740,7 @@ async def kt_hint_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         ok, msg, prog = await kt_svc.use_riddle_hint(session, t_id, user.id)
         part = await kt_svc.get_participant(session, t_id, user.id)
-    await query.answer(msg[:180])
+    await _safe_answer(query, msg[:180])
     if prog and part:
         await _render_active_trial(query, context, t, part, prog, banner_msg=msg)
 
@@ -730,7 +756,7 @@ async def kt_wai_question_callback(update: Update, context: ContextTypes.DEFAULT
             return
         ok, msg, prog = await kt_svc.ask_who_am_i_question(session, t_id, user.id, trait_key)
         part = await kt_svc.get_participant(session, t_id, user.id)
-    await query.answer(msg.replace("**", "").replace("*", "")[:180])
+    await _safe_answer(query, msg.replace("**", "").replace("*", "")[:180])
     if prog and part:
         await _render_active_trial(query, context, t, part, prog, banner_msg=msg)
 
@@ -744,7 +770,7 @@ async def kt_wai_mode_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         "tournament_id": t_id,
         "day": 5,
     }
-    await query.answer("✍️ Endi xabar yozib yuboring!")
+    await _safe_answer(query, "✍️ Endi xabar yozib yuboring!")
     async with AsyncSessionLocal() as session:
         user = await crud.get_user_by_telegram_id(session, update.effective_user.id)
         t = await session.get(models.KingsTournament, t_id)
@@ -764,7 +790,7 @@ async def kt_wai_mode_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def kt_tb_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    await _safe_answer(query)
     t_id = int(query.data.split(":")[1])
     async with AsyncSessionLocal() as session:
         t = await session.get(models.KingsTournament, t_id)
@@ -790,7 +816,7 @@ async def kt_tb_ans_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if not user:
             return
         ok, msg = await kt_svc.submit_tiebreaker_choice(session, t_id, user.id, choice_idx)
-    await query.answer(msg[:190], show_alert=True)
+    await _safe_answer(query, msg[:190], show_alert=True)
     await _render_kt_hub(query, update.effective_user, context)
 
 
@@ -875,14 +901,14 @@ async def _render_kt_admin_menu(target, tg_user, context: ContextTypes.DEFAULT_T
 async def kt_admin_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query:
-        await query.answer()
+        await _safe_answer(query)
     await _render_kt_admin_menu(query or update.effective_message, update.effective_user, context)
 
 
 async def kt_adm_create_week_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not is_admin(update.effective_user.id):
-        await query.answer("❌ Ruxsat yo'q!", show_alert=True)
+        await _safe_answer(query, "❌ Ruxsat yo'q!", show_alert=True)
         return
     async with AsyncSessionLocal() as session:
         ok, msg, _ = await kt_svc.create_kings_tournament(
@@ -890,7 +916,7 @@ async def kt_adm_create_week_callback(update: Update, context: ContextTypes.DEFA
             organizer_tg_id=update.effective_user.id,
             organizer_name=update.effective_user.full_name or "Admin",
         )
-    await query.answer(msg.replace("**", "")[:190], show_alert=True)
+    await _safe_answer(query, msg.replace("**", "")[:190], show_alert=True)
     await _render_kt_admin_menu(query, update.effective_user, context)
 
 
@@ -898,7 +924,7 @@ async def kt_adm_create_custom_callback(update: Update, context: ContextTypes.DE
     query = update.callback_query
     if not is_admin(update.effective_user.id):
         return
-    await query.answer()
+    await _safe_answer(query)
     context.user_data["kt_awaiting_input"] = {"mode": "admin_create_date"}
     await _safe_send_or_edit(
         query,
@@ -912,7 +938,7 @@ async def kt_adm_add_player_callback(update: Update, context: ContextTypes.DEFAU
     query = update.callback_query
     if not is_admin(update.effective_user.id):
         return
-    await query.answer()
+    await _safe_answer(query)
     t_id = int(query.data.split(":")[1])
     context.user_data["kt_awaiting_input"] = {"mode": "admin_add_player", "tournament_id": t_id}
     await _safe_send_or_edit(
@@ -928,7 +954,7 @@ async def kt_adm_rem_player_callback(update: Update, context: ContextTypes.DEFAU
     query = update.callback_query
     if not is_admin(update.effective_user.id):
         return
-    await query.answer()
+    await _safe_answer(query)
     t_id = int(query.data.split(":")[1])
     context.user_data["kt_awaiting_input"] = {"mode": "admin_rem_player", "tournament_id": t_id}
     await _safe_send_or_edit(
@@ -943,7 +969,7 @@ async def kt_adm_rem_player_callback(update: Update, context: ContextTypes.DEFAU
 async def kt_adm_start_day_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not is_admin(update.effective_user.id):
-        await query.answer("❌ Ruxsat yo'q!", show_alert=True)
+        await _safe_answer(query, "❌ Ruxsat yo'q!", show_alert=True)
         return
     parts = query.data.split(":")
     t_id, day_num = int(parts[1]), int(parts[2])
@@ -963,7 +989,7 @@ async def kt_adm_start_day_callback(update: Update, context: ContextTypes.DEFAUL
         else:
             tg_ids = []
 
-    await query.answer(msg.replace("**", "")[:190], show_alert=True)
+    await _safe_answer(query, msg.replace("**", "")[:190], show_alert=True)
     if ok and tg_ids and context.application:
         cfg = KT_SCHEDULE[day_num]
         dm_text = (
@@ -998,7 +1024,7 @@ async def _notify_participants_dm(bot, tg_ids: List[int], text: str, reply_marku
 async def kt_adm_close_day_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not is_admin(update.effective_user.id):
-        await query.answer("❌ Ruxsat yo'q!", show_alert=True)
+        await _safe_answer(query, "❌ Ruxsat yo'q!", show_alert=True)
         return
     parts = query.data.split(":")
     t_id, day_num = int(parts[1]), int(parts[2])
@@ -1006,7 +1032,7 @@ async def kt_adm_close_day_callback(update: Update, context: ContextTypes.DEFAUL
     async with AsyncSessionLocal() as session:
         ok, msg, res = await kt_svc.close_and_rank_day(session, t_id, day_number=day_num)
 
-    await query.answer("✅ Yakunlandi!" if ok else msg[:180], show_alert=not ok)
+    await _safe_answer(query, "✅ Yakunlandi!" if ok else msg[:180], show_alert=not ok)
     if ok and context.bot:
         chunks = res.get("chunks", [msg]) if isinstance(res, dict) else [msg]
         await kt_svc.send_chunks_to_community(context.application or context.bot, chunks)
@@ -1028,7 +1054,7 @@ async def kt_adm_tiebreak_callback(update: Update, context: ContextTypes.DEFAULT
     t_id = int(query.data.split(":")[1])
     async with AsyncSessionLocal() as session:
         ok, msg, _ = await kt_svc.launch_tiebreaker_question(session, t_id)
-    await query.answer(msg[:190], show_alert=True)
+    await _safe_answer(query, msg[:190], show_alert=True)
     await _render_kt_admin_menu(query, update.effective_user, context)
 
 
@@ -1045,7 +1071,7 @@ async def kt_adm_toggle_auto_callback(update: Update, context: ContextTypes.DEFA
             status_txt = "Yoqildi" if t.auto_schedule else "O'chirildi"
         else:
             status_txt = "Topilmadi"
-    await query.answer(f"🤖 Avto-jadval: {status_txt}", show_alert=True)
+    await _safe_answer(query, f"🤖 Avto-jadval: {status_txt}", show_alert=True)
     await _render_kt_admin_menu(query, update.effective_user, context)
 
 
@@ -1053,7 +1079,7 @@ async def kt_adm_audit_callback(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     if not is_admin(update.effective_user.id):
         return
-    await query.answer()
+    await _safe_answer(query)
     parts = query.data.split(":")
     t_id, day_num = int(parts[1]), int(parts[2])
     async with AsyncSessionLocal() as session:
@@ -1098,7 +1124,7 @@ async def kt_adm_announce_callback(update: Update, context: ContextTypes.DEFAULT
         t = await session.get(models.KingsTournament, t_id)
         counts = await kt_svc.get_participant_counts(session, t_id)
     if not t:
-        await query.answer("❌ Turnir topilmadi.", show_alert=True)
+        await _safe_answer(query, "❌ Turnir topilmadi.", show_alert=True)
         return
     bot_username = context.bot.username or "ironthrone_rpgbot"
     ann = (
@@ -1121,7 +1147,7 @@ async def kt_adm_announce_callback(update: Update, context: ContextTypes.DEFAULT
                     sent += 1
                 except Exception:
                     pass
-    await query.answer(f"📢 {sent} ta kanal/guruhga e'lon yuborildi!", show_alert=True)
+    await _safe_answer(query, f"📢 {sent} ta kanal/guruhga e'lon yuborildi!", show_alert=True)
 
 
 # ============================================================
