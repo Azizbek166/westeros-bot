@@ -116,9 +116,17 @@ class TestKingsTournamentFullLifecycle(unittest.IsolatedAsyncioTestCase):
                     choice = int(q["ans"]) if q_i < correct_target else (int(q["ans"]) + 1) % len(q["opts"])
                     await kt_svc.submit_quiz_choice(session, t.id, u.id, 1, q_i, choice)
 
-            c_ok, _, res1 = await kt_svc.close_and_rank_day(session, t.id, 1)
+            c_ok, msg1, res1 = await kt_svc.close_and_rank_day(session, t.id, 1)
             self.assertTrue(c_ok)
             self.assertEqual(sum(1 for r in res1["summary"] if r["advanced"]), 32)
+            # Kanal xabarida 32 nafar o'tgan ishtirokchining BARCHASI (15 ta bilan kesilmasdan!) bo'lishi shart
+            joined_chunks = "\n".join(res1["chunks"])
+            self.assertIn("O'TGANLAR (32 nafar)", joined_chunks)
+            for idx_adv in range(32):
+                adv_row = res1["summary"][idx_adv]
+                self.assertIn(adv_row["name"], joined_chunks)
+            for ch_part in res1["chunks"]:
+                self.assertLessEqual(len(ch_part), 3900)
             # Reyting ballari: 1-o'rin 100, 2-o'rin 80, 3-o'rin 65, 4-10 o'rin 50
             self.assertEqual(res1["summary"][0]["rating_points"], 100)
             self.assertEqual(res1["summary"][1]["rating_points"], 80)
@@ -371,7 +379,14 @@ class TestKingsTournamentFullLifecycle(unittest.IsolatedAsyncioTestCase):
                 act1 = await kt_svc.process_kings_tournament_schedule(session, bot_app=None)
             self.assertEqual(act1, "opened_day_1")
 
-            # Dushanba 23:05 UZT -> 1-kun avtomatik yopiladi
+            # O'yinchi 1-kunda kamida 1 ta savolga javob beradi (aks holda saralashdan chiqib qoladi)
+            await session.refresh(t)
+            part_u = await kt_svc.get_participant(session, t.id, u.id)
+            _, _, prog_u = await kt_svc.get_or_start_day_progress(session, t, part_u)
+            q0 = json.loads(prog_u.state_json)["questions"][0]
+            await kt_svc.submit_quiz_choice(session, t.id, u.id, 1, 0, int(q0["ans"]))
+
+            # Dushanba 23:05 UZT -> 1-kun avtomatik yopiladi (u 2-kunga o'tadi!)
             with patch.object(kt_svc, "_uzt_now", return_value=datetime(2026, 12, 14, 23, 5, 0)):
                 act2 = await kt_svc.process_kings_tournament_schedule(session, bot_app=None)
             self.assertEqual(act2, "closed_day_1")

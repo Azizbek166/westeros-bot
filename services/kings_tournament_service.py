@@ -2,6 +2,7 @@
 KING'S TOURNAMENT — 7 kunlik (Dushanba -> Yakshanba) intellektual chempionat dvigateli.
 40 ishtirokchi -> 32 -> 24 -> 20 -> 12 -> 8 -> 4 -> 1 Chempion.
 """
+import asyncio
 import json
 import random
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from config import escape_md
 
 from data.kings_tournament_data import (
     CHARACTER_HUNT_POOL,
@@ -1253,31 +1256,30 @@ async def close_and_rank_day(
         stage_bonus_prestige = 0
 
         if target_day < 7:
-            if rank_idx <= advance_cap:
+            if rank_idx <= advance_cap and (pr.questions_answered or 0) > 0:
                 pr.advanced = True
                 part.status = "finalist" if target_day == 6 else "active"
-                if (pr.questions_answered or 0) > 0:
-                    b_gold = int(cfg.get("advance_bonus_gold", 0) or 0)
-                    b_pres = int(cfg.get("advance_bonus_prestige", 0) or 0)
-                    if b_gold > 0 or b_pres > 0:
-                        u_obj = await session.get(models.User, part.user_id)
-                        if u_obj:
-                            u_obj.gold = (u_obj.gold or 0) + b_gold
-                            u_obj.prestige = (u_obj.prestige or 0) + b_pres
-                            stage_bonus_gold = b_gold
-                            stage_bonus_prestige = b_pres
-                            session.add(
-                                models.Transaction(
-                                    user_id=u_obj.id,
-                                    amount_gold=b_gold,
-                                    action_type="kings_tournament_stage_bonus",
-                                    details=(
-                                        f"👑 {t.title} {target_day}-kun ({cfg['start_count']}→{advance_cap}) "
-                                        f"saralash bonusi (+{b_gold:,}🪙, +{b_pres:,} Prestige)"
-                                    ),
-                                    created_at=now_dt,
-                                )
+                b_gold = int(cfg.get("advance_bonus_gold", 0) or 0)
+                b_pres = int(cfg.get("advance_bonus_prestige", 0) or 0)
+                if b_gold > 0 or b_pres > 0:
+                    u_obj = await session.get(models.User, part.user_id)
+                    if u_obj:
+                        u_obj.gold = (u_obj.gold or 0) + b_gold
+                        u_obj.prestige = (u_obj.prestige or 0) + b_pres
+                        stage_bonus_gold = b_gold
+                        stage_bonus_prestige = b_pres
+                        session.add(
+                            models.Transaction(
+                                user_id=u_obj.id,
+                                amount_gold=b_gold,
+                                action_type="kings_tournament_stage_bonus",
+                                details=(
+                                    f"👑 {t.title} {target_day}-kun ({cfg['start_count']}→{advance_cap}) "
+                                    f"saralash bonusi (+{b_gold:,}🪙, +{b_pres:,} Prestige)"
+                                ),
+                                created_at=now_dt,
                             )
+                        )
             else:
                 pr.advanced = False
                 part.status = "eliminated"
@@ -1347,37 +1349,178 @@ async def close_and_rank_day(
 
     await session.commit()
 
-    # Hisobot matnini tuzish
+    # Hisobot matnini tuzish (barcha o'tganlar va chiqqanlar to'liq ko'rsatiladi)
     lines = [
         f"🏁 **{target_day}-KUN YAKUNLANDI: {cfg['weekday'].upper()} — {cfg['name']}**",
-        f"📅 {t.title} ({t.start_date} — {t.final_date})\n",
+        f"📅 {escape_md(t.title)} (`{t.start_date}` — `{t.final_date}`)\n",
     ]
     if target_day < 7:
+        adv_rows = [r for r in results_summary if r["advanced"]]
+        elim_rows = [r for r in results_summary if not r["advanced"]]
         adv_g = int(cfg.get("advance_bonus_gold", 0) or 0)
         adv_p = int(cfg.get("advance_bonus_prestige", 0) or 0)
-        lines.append(f"🎯 **Saralanganlar:** Top {advance_cap} nafar keyingi bosqichga o'tdi!")
+        next_label = "Yakshanba GRAND FINALIGA" if target_day == 6 else f"{target_day + 1}-kunga ({KT_SCHEDULE[target_day + 1]['name']})"
+
+        lines.append(f"✅ **KEYINGI BOSQICHGA — {next_label} O'TGANLAR ({len(adv_rows)} nafar):**")
         if adv_g > 0 or adv_p > 0:
-            lines.append(f"🎁 **Bosqich bonusi:** Har bir o'tgan ishtirokchiga **+{adv_g:,}🪙** va **+{adv_p:,} Prestige** berildi!\n")
-        else:
+            lines.append(f"🎁 _Har bir o'tgan ishtirokchiga: +{adv_g:,}🪙 va +{adv_p:,} Prestige berildi!_")
+        if not adv_rows:
+            lines.append("_Hech kim saralashdan o'ta olmadi._")
+        for row in adv_rows:
+            medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(row["rank"], f"{row['rank']}.")
+            uname = f" (@{escape_md(row['username'])})" if row.get("username") else ""
+            lines.append(
+                f"{medal} **{escape_md(row['name'])}**{uname} — {row['raw_score']} ball ({row['time_spent']:.1f}s) | "
+                f"+{row['rating_points']} r."
+            )
+
+        if elim_rows:
             lines.append("")
+            lines.append(f"❌ **SARALASHDAN CHIQQANLAR ({len(elim_rows)} nafar):**")
+            for row in elim_rows:
+                uname = f" (@{escape_md(row['username'])})" if row.get("username") else ""
+                lines.append(
+                    f"{row['rank']}. {escape_md(row['name'])}{uname} — {row['raw_score']} ball ({row['time_spent']:.1f}s)"
+                )
     else:
         lines.append("🏆 **GRAND FINAL YAKUNIY NATIJALARI VA UNVONLAR:**\n")
+        for row in results_summary:
+            medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(row["rank"], f"{row['rank']}.")
+            uname = f" (@{escape_md(row['username'])})" if row.get("username") else ""
+            st = f"👑 {row['title_name']}" if row["title_name"] else "❌ Final ishtirokchisi"
+            reward_note = ""
+            if row["rank"] in KT_FINAL_TITLES:
+                ti = KT_FINAL_TITLES[row["rank"]]
+                reward_note = f" (+{ti['gold_reward']:,}🪙, +{ti['prestige_reward']:,} Prestige)"
+            lines.append(
+                f"{medal} **{escape_md(row['name'])}**{uname} — {row['raw_score']} ball ({row['time_spent']:.1f}s) | "
+                f"+{row['rating_points']} r. | {st}{reward_note}"
+            )
 
-    for row in results_summary[:15]:
-        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(row["rank"], f"{row['rank']}.")
-        st = f"👑 {row['title_name']}" if row["title_name"] else ("✅ O'tdi" if row["advanced"] else "❌ Chiqdi")
-        lines.append(
-            f"{medal} **{row['name']}** — {row['raw_score']} ball ({row['time_spent']:.1f}s) | "
-            f"+{row['rating_points']} reyting | {st}"
-        )
-    if len(results_summary) > 15:
-        lines.append(f"_...va yana {len(results_summary) - 15} nafar ishtirokchi._")
+    report_chunks = _chunk_lines(lines, max_len=3600)
+    full_text = "\n".join(lines)
 
-    return True, "\n".join(lines), {
+    return True, full_text, {
         "day": target_day,
+        "tournament_title": t.title,
         "summary": results_summary,
-        "text": "\n".join(lines),
+        "text": full_text,
+        "chunks": report_chunks,
     }
+
+
+def _chunk_lines(lines: List[str], max_len: int = 3600) -> List[str]:
+    """Telegram 4096 belgilik limitidan oshmasligi uchun xabarni satrlar bo'yicha xavfsiz bo'ladi."""
+    chunks: List[str] = []
+    cur: List[str] = []
+    cur_len = 0
+    for line in lines:
+        add_len = len(line) + (1 if cur else 0)
+        if cur and cur_len + add_len > max_len:
+            chunks.append("\n".join(cur))
+            cur = [line]
+            cur_len = len(line)
+        else:
+            cur.append(line)
+            cur_len += add_len
+    if cur:
+        chunks.append("\n".join(cur))
+    return chunks or [""]
+
+
+async def send_chunks_to_community(bot_app, chunks: List[str]):
+    """Turnir hisobotining barcha qismlarini rasmiy kanal va guruhga yuboradi."""
+    if not bot_app:
+        return
+    from config import COMMUNITY_CHANNEL_ID, COMMUNITY_GROUP_ID
+
+    bot = getattr(bot_app, "bot", bot_app)
+    for chat_id in (COMMUNITY_CHANNEL_ID, COMMUNITY_GROUP_ID):
+        if not chat_id:
+            continue
+        for chunk in chunks:
+            if not chunk.strip():
+                continue
+            try:
+                await bot.send_message(chat_id=chat_id, text=chunk[:3900], parse_mode="Markdown")
+            except Exception:
+                try:
+                    await bot.send_message(chat_id=chat_id, text=chunk.replace("*", "").replace("`", "")[:3900])
+                except Exception:
+                    pass
+            await asyncio.sleep(0.05)
+
+
+async def notify_day_opened_dm(bot_app, tg_ids: List[int], tournament_title: str, day_number: int):
+    """Kun ochilganda barcha faol ishtirokchilarga shaxsiy xabar yuboradi."""
+    if not bot_app or not tg_ids:
+        return
+    bot = getattr(bot_app, "bot", bot_app)
+    cfg = KT_SCHEDULE[day_number]
+    text = (
+        f"👑 **{escape_md(tournament_title)} — {day_number}-KUN BOSHLANDI!**\n\n"
+        f"📅 **{cfg['weekday']} — {cfg['emoji']} {cfg['name']}**\n"
+        f"{cfg['description']}\n\n"
+        f"👉 Ishtirok etish uchun `/kt` buyrug'ini bosing!"
+    )
+    for tid in tg_ids:
+        if not tid:
+            continue
+        try:
+            await bot.send_message(chat_id=tid, text=text, parse_mode="Markdown")
+        except Exception:
+            try:
+                await bot.send_message(chat_id=tid, text=text.replace("*", "").replace("`", ""))
+            except Exception:
+                pass
+        await asyncio.sleep(0.04)
+
+
+async def notify_day_closed_dm(bot_app, tournament_title: str, day_number: int, summary: List[Dict[str, Any]]):
+    """Kun yakunlanganda har bir ishtirokchiga shaxsiy natija va keyingi bosqichga o'tganligi haqida xabar yuboradi."""
+    if not bot_app or not summary:
+        return
+    bot = getattr(bot_app, "bot", bot_app)
+    cfg = KT_SCHEDULE[day_number]
+    for row in summary:
+        tid = row.get("telegram_id")
+        if not tid:
+            continue
+        if day_number < 7:
+            if row.get("advanced"):
+                next_txt = "Yakshanba GRAND FINALIGA yo'l oldingiz!" if day_number == 6 else f"{day_number + 1}-kunga o'tdingiz!"
+                bonus_txt = ""
+                if row.get("stage_bonus_gold") or row.get("stage_bonus_prestige"):
+                    bonus_txt = f"\n🎁 Bosqich bonusi: **+{row['stage_bonus_gold']:,}🪙, +{row['stage_bonus_prestige']:,} Prestige**"
+                txt = (
+                    f"✅ **TABRIKLAYMIZ! {next_txt}**\n\n"
+                    f"👑 {escape_md(tournament_title)} — {day_number}-kun ({cfg['name']})\n"
+                    f"🏅 O'rningiz: **#{row['rank']}** | Ball: **{row['raw_score']}** ({row['time_spent']:.1f}s)\n"
+                    f"⭐ Reyting: **+{row['rating_points']} ball**{bonus_txt}"
+                )
+            else:
+                txt = (
+                    f"❌ **SARALASHDAN CHIQDINGIZ**\n\n"
+                    f"👑 {escape_md(tournament_title)} — {day_number}-kun ({cfg['name']})\n"
+                    f"🏅 O'rningiz: **#{row['rank']}** | Ball: **{row['raw_score']}** ({row['time_spent']:.1f}s)\n"
+                    f"Ishtirokingiz uchun rahmat!"
+                )
+        else:
+            ti = KT_FINAL_TITLES.get(row["rank"])
+            title_line = f"\n👑 Unvon: **{ti['name']}** (+{ti['gold_reward']:,}🪙, +{ti['prestige_reward']:,} Prestige)" if ti else ""
+            txt = (
+                f"🏆 **GRAND FINAL YAKUNLANDI!**\n\n"
+                f"👑 {escape_md(tournament_title)}\n"
+                f"🏅 Yakuniy o'rningiz: **#{row['rank']}** | Ball: **{row['raw_score']}**{title_line}"
+            )
+        try:
+            await bot.send_message(chat_id=tid, text=txt, parse_mode="Markdown")
+        except Exception:
+            try:
+                await bot.send_message(chat_id=tid, text=txt.replace("*", "").replace("`", ""))
+            except Exception:
+                pass
+        await asyncio.sleep(0.04)
 
 
 async def process_kings_tournament_schedule(session: AsyncSession, bot_app=None) -> Optional[str]:
@@ -1386,7 +1529,6 @@ async def process_kings_tournament_schedule(session: AsyncSession, bot_app=None)
     - Ochilish soati (masalan 19:00) da tegishli kun sinovini ochadi;
     - Yopilish soati (masalan 23:00) da natijalarni saralab e'lon qiladi.
     """
-    from config import COMMUNITY_CHANNEL_ID, COMMUNITY_GROUP_ID
     t = (
         await session.execute(
             select(models.KingsTournament)
@@ -1414,20 +1556,6 @@ async def process_kings_tournament_schedule(session: AsyncSession, bot_app=None)
     open_h = int(getattr(t, "daily_open_hour_uzt", 19) or 19)
     close_h = int(getattr(t, "daily_close_hour_uzt", 23) or 23)
 
-    async def _announce(text: str):
-        if not bot_app:
-            return
-        bot = getattr(bot_app, "bot", bot_app)
-        for chat_id in (COMMUNITY_CHANNEL_ID, COMMUNITY_GROUP_ID):
-            if chat_id:
-                try:
-                    await bot.send_message(chat_id=chat_id, text=text[:3900], parse_mode="Markdown")
-                except Exception:
-                    try:
-                        await bot.send_message(chat_id=chat_id, text=text.replace("*", "").replace("`", "")[:3900])
-                    except Exception:
-                        pass
-
     # 1) Agar oldingi kun hali ochiq qolib ketgan bo'lsa (yoki yopilish vaqti kelgan bo'lsa) -> yopish
     if t.current_day >= 1 and t.current_stage_status == "open":
         should_close = False
@@ -1438,26 +1566,43 @@ async def process_kings_tournament_schedule(session: AsyncSession, bot_app=None)
         elif t.stage_ends_at and _utc_now() >= t.stage_ends_at:
             should_close = True
         if should_close:
-            ok_c, msg_c, _ = await close_and_rank_day(session, t.id, day_number=t.current_day)
+            closing_day = t.current_day
+            ok_c, msg_c, res_c = await close_and_rank_day(session, t.id, day_number=closing_day)
             if ok_c:
-                await _announce(msg_c)
-                return f"closed_day_{t.current_day}"
+                if bot_app:
+                    await send_chunks_to_community(bot_app, res_c.get("chunks", [msg_c]))
+                    asyncio.create_task(
+                        notify_day_closed_dm(bot_app, res_c.get("tournament_title", t.title), closing_day, res_c.get("summary", []))
+                    )
+                return f"closed_day_{closing_day}"
 
     # 2) Bugungi kunni avtomatik ochish
     if 1 <= day_offset <= 7 and t.current_day < day_offset and t.current_stage_status != "open":
         if now_uzt.hour >= open_h:
             duration_mins = max(30, (close_h - open_h) * 60) if close_h > open_h else 240
-            ok_s, msg_s, _ = await start_tournament_day(
+            ok_s, msg_s, t_started = await start_tournament_day(
                 session, t.id, day_number=day_offset, duration_minutes=duration_mins
             )
-            if ok_s:
+            if ok_s and t_started:
                 cfg = KT_SCHEDULE[day_offset]
-                await _announce(
-                    f"👑 **{t.title} — {day_offset}-KUN BOSHLANDI!**\n\n"
+                open_msg = (
+                    f"👑 **{escape_md(t_started.title)} — {day_offset}-KUN BOSHLANDI!**\n\n"
                     f"📅 **{cfg['weekday']} — {cfg['emoji']} {cfg['name']}**\n"
                     f"{cfg['description']}\n\n"
                     f"👉 Ishtirok etish uchun botda `/kt` buyrug'ini bosing (javoblar faqat shaxsiy panelda qabul qilinadi!)."
                 )
+                if bot_app:
+                    await send_chunks_to_community(bot_app, [open_msg])
+                    eligible_statuses = ["active", "finalist"] if day_offset == 7 else ["active"]
+                    tg_ids = (
+                        await session.execute(
+                            select(models.KingsTournamentParticipant.telegram_id).where(
+                                models.KingsTournamentParticipant.tournament_id == t_started.id,
+                                models.KingsTournamentParticipant.status.in_(eligible_statuses),
+                            )
+                        )
+                    ).scalars().all()
+                    asyncio.create_task(notify_day_opened_dm(bot_app, list(tg_ids), t_started.title, day_offset))
                 return f"opened_day_{day_offset}"
 
     return None

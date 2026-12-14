@@ -452,6 +452,11 @@ async def _render_active_trial(
         qs = state.get("questions", [])
         idx = int(state.get("idx", 0))
         if idx >= len(qs):
+            await _safe_send_or_edit(
+                target,
+                "🏁 Ushbu bosqich savollari tugagan.",
+                InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Turnir Paneli", callback_data="menu_kt")]]),
+            )
             return
         q_obj = qs[idx]
         extra_hdr = ""
@@ -981,15 +986,16 @@ async def kt_adm_close_day_callback(update: Update, context: ContextTypes.DEFAUL
 
     await query.answer("✅ Yakunlandi!" if ok else msg[:180], show_alert=not ok)
     if ok and context.bot:
-        for chat_id in (COMMUNITY_CHANNEL_ID, COMMUNITY_GROUP_ID):
-            if chat_id:
-                try:
-                    await context.bot.send_message(chat_id=chat_id, text=msg[:3900], parse_mode="Markdown")
-                except Exception:
-                    try:
-                        await context.bot.send_message(chat_id=chat_id, text=msg.replace("*", "").replace("`", "")[:3900])
-                    except Exception:
-                        pass
+        chunks = res.get("chunks", [msg]) if isinstance(res, dict) else [msg]
+        await kt_svc.send_chunks_to_community(context.application or context.bot, chunks)
+        asyncio.create_task(
+            kt_svc.notify_day_closed_dm(
+                context.application or context.bot,
+                res.get("tournament_title", "👑 KING'S TOURNAMENT") if isinstance(res, dict) else "👑 KING'S TOURNAMENT",
+                day_num,
+                res.get("summary", []) if isinstance(res, dict) else [],
+            )
+        )
     await _render_kt_admin_menu(query, update.effective_user, context)
 
 
@@ -1074,7 +1080,7 @@ async def kt_adm_announce_callback(update: Update, context: ContextTypes.DEFAULT
         return
     bot_username = context.bot.username or "ironthrone_rpgbot"
     ann = (
-        f"👑 **{t.title}**\n"
+        f"👑 **{escape_md(t.title)}**\n"
         f"40 ISHTIROKCHI • 7 KUN • 1 CHEMPION\n\n"
         f"📅 Muddat: {t.start_date} (Dushanba) — {t.final_date} (Yakshanba)\n"
         f"👥 Ro'yxatda: {counts['total']}/{t.max_participants} nafar\n\n"
