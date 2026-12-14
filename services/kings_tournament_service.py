@@ -1249,10 +1249,35 @@ async def close_and_rank_day(
         part.total_raw_score = (part.total_raw_score or 0) + (pr.raw_score or 0)
         part.total_time_seconds = round(float(part.total_time_seconds or 0.0) + float(pr.time_spent_seconds or 0.0), 2)
 
+        stage_bonus_gold = 0
+        stage_bonus_prestige = 0
+
         if target_day < 7:
             if rank_idx <= advance_cap:
                 pr.advanced = True
                 part.status = "finalist" if target_day == 6 else "active"
+                if (pr.questions_answered or 0) > 0:
+                    b_gold = int(cfg.get("advance_bonus_gold", 0) or 0)
+                    b_pres = int(cfg.get("advance_bonus_prestige", 0) or 0)
+                    if b_gold > 0 or b_pres > 0:
+                        u_obj = await session.get(models.User, part.user_id)
+                        if u_obj:
+                            u_obj.gold = (u_obj.gold or 0) + b_gold
+                            u_obj.prestige = (u_obj.prestige or 0) + b_pres
+                            stage_bonus_gold = b_gold
+                            stage_bonus_prestige = b_pres
+                            session.add(
+                                models.Transaction(
+                                    user_id=u_obj.id,
+                                    amount_gold=b_gold,
+                                    action_type="kings_tournament_stage_bonus",
+                                    details=(
+                                        f"👑 {t.title} {target_day}-kun ({cfg['start_count']}→{advance_cap}) "
+                                        f"saralash bonusi (+{b_gold:,}🪙, +{b_pres:,} Prestige)"
+                                    ),
+                                    created_at=now_dt,
+                                )
+                            )
             else:
                 pr.advanced = False
                 part.status = "eliminated"
@@ -1309,6 +1334,8 @@ async def close_and_rank_day(
             "time_spent": pr.time_spent_seconds or 0.0,
             "rating_points": pts,
             "advanced": pr.advanced,
+            "stage_bonus_gold": stage_bonus_gold,
+            "stage_bonus_prestige": stage_bonus_prestige,
             "title_name": KT_FINAL_TITLES[rank_idx]["name"] if (target_day == 7 and rank_idx in KT_FINAL_TITLES) else None,
         })
 
@@ -1326,7 +1353,13 @@ async def close_and_rank_day(
         f"📅 {t.title} ({t.start_date} — {t.final_date})\n",
     ]
     if target_day < 7:
-        lines.append(f"🎯 **Saralanganlar:** Top {advance_cap} nafar keyingi bosqichga o'tdi!\n")
+        adv_g = int(cfg.get("advance_bonus_gold", 0) or 0)
+        adv_p = int(cfg.get("advance_bonus_prestige", 0) or 0)
+        lines.append(f"🎯 **Saralanganlar:** Top {advance_cap} nafar keyingi bosqichga o'tdi!")
+        if adv_g > 0 or adv_p > 0:
+            lines.append(f"🎁 **Bosqich bonusi:** Har bir o'tgan ishtirokchiga **+{adv_g:,}🪙** va **+{adv_p:,} Prestige** berildi!\n")
+        else:
+            lines.append("")
     else:
         lines.append("🏆 **GRAND FINAL YAKUNIY NATIJALARI VA UNVONLAR:**\n")
 

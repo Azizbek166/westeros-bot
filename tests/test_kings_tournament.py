@@ -322,14 +322,16 @@ class TestKingsTournamentFullLifecycle(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res7["summary"][0]["user_id"], finalists[0].user_id)
             self.assertEqual(res7["summary"][0]["title_name"], "KING'S CHAMPION")
 
-            # Barcha Top 4 unvonlari va mukofotlari (5M / 3M / 2M / 1M gold & 5000..1000 prestige) tekshiruvi
+            # Barcha Top 4 unvonlari va jami mukofotlari (1-6-kun bosqich bonuslari 2,450,000🪙 / 2,450 Prestige + Grand Final) tekshiruvi
+            expected_stage_gold = 100_000 + 200_000 + 300_000 + 450_000 + 600_000 + 800_000
+            expected_stage_prestige = 100 + 200 + 300 + 450 + 600 + 800
             for expected_rank in (1, 2, 3, 4):
                 uid = res7["summary"][expected_rank - 1]["user_id"]
                 t_info = KT_FINAL_TITLES[expected_rank]
                 t_code = t_info["code"]
                 u_row = await session.get(models.User, uid)
-                self.assertEqual(u_row.gold, 1000 + t_info["gold_reward"])
-                self.assertEqual(u_row.prestige, 10 + t_info["prestige_reward"])
+                self.assertEqual(u_row.gold, 1000 + expected_stage_gold + t_info["gold_reward"])
+                self.assertEqual(u_row.prestige, 10 + expected_stage_prestige + t_info["prestige_reward"])
                 ut_rows = (
                     await session.execute(
                         select(models.UserTitle, models.Title)

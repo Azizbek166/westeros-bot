@@ -272,8 +272,18 @@ async def kt_titles_info_callback(update: Update, context: ContextTypes.DEFAULT_
         "• 🥉 3-o'rin: **65 ball**",
         "• 🏅 4–10-o'rinlar: **50 ball**",
         "• ⚔️ Qolgan ishtirokchilar: natijaga qarab **10–40 ball**\n",
-        "👑 **Grand Final (Yakshanba) unvonlari va mukofotlari:**",
+        "🎁 **Har bir bosqichga o'tish bonuslari (1–6-kunlar):**",
     ]
+    for d in range(1, 7):
+        c = KT_SCHEDULE[d]
+        lines.append(
+            f"• {c['emoji']} {d}-kun ({c['start_count']} → {c['advance_count']}): "
+            f"**+{c['advance_bonus_gold']:,}🪙, +{c['advance_bonus_prestige']:,} Prestige**"
+        )
+    lines.extend([
+        "",
+        "👑 **Grand Final (Yakshanba) unvonlari va mukofotlari:**",
+    ])
     for r in (1, 2, 3, 4):
         ti = KT_FINAL_TITLES[r]
         lines.append(

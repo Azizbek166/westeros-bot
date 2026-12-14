@@ -15,6 +15,8 @@ KT_SCHEDULE: Dict[int, Dict[str, Any]] = {
         "emoji": "📝",
         "start_count": 40,
         "advance_count": 32,
+        "advance_bonus_gold": 100_000,
+        "advance_bonus_prestige": 100,
         "time_limit_minutes": 15,
         "question_count": 20,
         "description": (
@@ -30,6 +32,8 @@ KT_SCHEDULE: Dict[int, Dict[str, Any]] = {
         "emoji": "🕵️",
         "start_count": 32,
         "advance_count": 24,
+        "advance_bonus_gold": 200_000,
+        "advance_bonus_prestige": 200,
         "time_limit_minutes": 15,
         "question_count": 5,
         "description": (
@@ -45,6 +49,8 @@ KT_SCHEDULE: Dict[int, Dict[str, Any]] = {
         "emoji": "⚡",
         "start_count": 24,
         "advance_count": 20,
+        "advance_bonus_gold": 300_000,
+        "advance_bonus_prestige": 300,
         "per_question_seconds": 15,
         "question_count": 20,
         "description": (
@@ -60,6 +66,8 @@ KT_SCHEDULE: Dict[int, Dict[str, Any]] = {
         "emoji": "🧩",
         "start_count": 20,
         "advance_count": 12,
+        "advance_bonus_gold": 450_000,
+        "advance_bonus_prestige": 450,
         "time_limit_minutes": 20,
         "question_count": 7,
         "description": (
@@ -76,6 +84,8 @@ KT_SCHEDULE: Dict[int, Dict[str, Any]] = {
         "emoji": "🎭",
         "start_count": 12,
         "advance_count": 8,
+        "advance_bonus_gold": 600_000,
+        "advance_bonus_prestige": 600,
         "time_limit_minutes": 20,
         "question_count": 3,
         "description": (
@@ -92,6 +102,8 @@ KT_SCHEDULE: Dict[int, Dict[str, Any]] = {
         "emoji": "🔥",
         "start_count": 8,
         "advance_count": 4,
+        "advance_bonus_gold": 800_000,
+        "advance_bonus_prestige": 800,
         "max_lives": 3,
         "wrong_penalty": 15,
         "question_count": 12,
